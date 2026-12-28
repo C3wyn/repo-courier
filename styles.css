@@ -59,3 +59,9 @@
   width: 100%;
   min-height: 44px;
 }
+
+/* Meldungen mit mehreren Zeilen und langen Pfaden. */
+.repo-courier-notice {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

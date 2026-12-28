@@ -1,10 +1,13 @@
 // Vault-Zugriff des Sync-Kerns über die öffentliche API von Obsidian.
 
-import type { Vault } from "obsidian";
+import { type App, TextFileView } from "obsidian";
 import type { VaultAccess } from "../core";
 
-export function createVaultAccess(vault: Vault): VaultAccess {
+export function createVaultAccess({ vault, workspace }: App): VaultAccess {
   const { adapter } = vault;
+  const samePath = (a: string, b: string) => a.normalize("NFC") === b.normalize("NFC");
+  // Der Editor kennt nur „\n“; BOM und CRLF der Datei sind kein ungespeicherter Text.
+  const plain = (text: string) => text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
   // Obsidian verlangt einen eigenen ArrayBuffer genau in Länge des Inhalts.
   const buffer = (content: Uint8Array) => new Uint8Array(content).buffer;
 
@@ -21,7 +24,43 @@ export function createVaultAccess(vault: Vault): VaultAccess {
     }
   }
 
+  /** `false`: Der Editor zeigt auch nach dem Speichern anderen Text als die Datei. */
+  async function saveView(view: TextFileView): Promise<boolean> {
+    const { file } = view;
+    if (!file) return true;
+    const saved = async () => plain(view.getViewData()) === plain(await vault.read(file));
+    // Ohne Eingabe nichts schreiben, sonst könnten sich Zeilenenden ändern.
+    if (await saved()) return true;
+    await view.save();
+    return saved();
+  }
+
   return {
+    async saveEditors(path) {
+      const views: TextFileView[] = [];
+      workspace.iterateAllLeaves(({ view }) => {
+        if (!(view instanceof TextFileView) || !view.file) return;
+        if (path === undefined || samePath(view.file.path, path)) views.push(view);
+      });
+      let all = true;
+      for (const view of views) {
+        try {
+          all = (await saveView(view)) && all;
+        } catch {
+          all = false;
+        }
+      }
+      return all;
+    },
+
+    async trash(path) {
+      const file = vault.getFileByPath(path);
+      if (!file) return false;
+      // `false`: immer in den Ordner `.trash` des Vaults, nie endgültig löschen.
+      await vault.trash(file, false);
+      return true;
+    },
+
     async list() {
       return vault.getFiles().map((file) => file.path);
     },

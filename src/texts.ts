@@ -40,13 +40,15 @@ export const texts = {
 
   syncName: "Synchronisieren",
   syncDesc: "Zeigt zuerst eine Übersicht. Ohne deine Bestätigung ändert sich nichts.",
+  commandSync: "Jetzt synchronisieren",
   syncButton: "Übersicht anzeigen",
 
   planTitle: "Übersicht",
   planLoading: "Vergleiche mit GitHub …",
   planSource: (repo: string, branch: string, commit: string) =>
     `${repo}, Branch ${branch}, Stand ${commit}`,
-  planNothing: "Es gibt nichts zu laden.",
+  planNothing: "Es gibt nichts zu tun.",
+  planRemoteEmpty: "GitHub nennt keine einzige Datei. Deshalb wird nichts gelöscht.",
   planUnchanged: (count: number) => `Unverändert: ${count}`,
   planConfirm: "Ausführen",
   cancel: "Abbrechen",
@@ -58,24 +60,53 @@ export const texts = {
   groupMatching: "Schon gleich, wird nicht geladen",
   groupKeptLocal: "Lokal geändert, bleibt auf dem Gerät",
   groupLocalOnly: "Nur auf diesem Gerät, bleibt unverändert",
+  groupDeletions: "Auf GitHub gelöscht, kommt in den Papierkorb",
+  groupReleased: "Auf GitHub gelöscht, deine geänderte Fassung bleibt hier",
   groupSkipped: "Übersprungen",
   skipReasons: {
     collision: "unterscheidet sich auf GitHub nur in der Schreibweise von einem anderen Pfad",
     unsafe: "unzulässiger Pfad",
     unreadable: "die lokale Datei lässt sich nicht lesen",
+    unindexed: "auf GitHub gelöscht, aber Obsidian kennt die Datei nicht; bitte selbst prüfen",
   },
 
   syncRunning: "Synchronisiere …",
   syncProgress: (done: number, total: number) => `Synchronisiere … ${done + 1} von ${total}`,
   syncDone: "Ergebnis",
-  summary: (downloaded: number, updated: number, conflicts: number, open: number, aborted: boolean) =>
-    `${aborted ? "Sync abgebrochen" : "Sync beendet"}: ${downloaded} geladen, ${updated} aktualisiert, ` +
-    `${conflicts} Konflikte, ${open} offen.`,
+  summary: (counts: SummaryCounts, aborted: boolean) => {
+    const { downloaded, updated, trashed, released, conflicts, open, waiting } = counts;
+    const parts = [`${downloaded} geladen`, `${updated} aktualisiert`];
+    if (trashed > 0) parts.push(`${trashed} in den Papierkorb`);
+    if (released > 0) parts.push(`${released} nur noch hier`);
+    parts.push(`${conflicts} Konflikte`, `${open} offen`);
+    if (waiting > 0) parts.push(`${waiting} Löschungen warten`);
+    return `${aborted ? "Sync abgebrochen" : "Sync beendet"}: ${parts.join(", ")}.`;
+  },
+  noticeMore: (count: number) => `… und ${count} weitere`,
+  deferredLine: (path: string) => `${path}: verschoben, weil gerade geändert`,
+
+  deletionsTitle: (count: number) => `${count} Dateien löschen?`,
+  deletionsText:
+    "Diese Dateien wurden auf GitHub gelöscht. Sie kommen in den Ordner „.trash“ deines Vaults und lassen sich von dort zurückholen.",
+  deletionsConfirm: "In den Papierkorb",
+  deletionsDecline: "Nicht jetzt",
   groupDownloaded: "Geladen",
+  groupTrashed: "In den Papierkorb verschoben",
+  groupOpenDeletions: "Löschungen, die noch warten",
   groupUpdated: "Aktualisiert",
   groupFailed: "Fehlgeschlagen",
   groupDeferred: "Verschoben, weil seit der Übersicht geändert",
 };
+
+interface SummaryCounts {
+  downloaded: number;
+  updated: number;
+  trashed: number;
+  released: number;
+  conflicts: number;
+  open: number;
+  waiting: number;
+}
 
 export function problemMessage(problem: Problem): string {
   switch (problem.kind) {

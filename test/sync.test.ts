@@ -1,103 +1,7 @@
 import { describe, expect, it } from "vitest";
-import {
-  createRepoCourier,
-  gitBlobSha,
-  type HttpTransport,
-  type PluginData,
-  type SyncPlan,
-  type SyncReport,
-  type VaultAccess,
-} from "../src/core";
+import { gitBlobSha } from "../src/core";
 import { problemMessage } from "../src/texts";
-import { FakeGitHub, type FakeFile } from "./fake-github";
-import { MemoryVault } from "./memory-vault";
-
-const TOKEN = "github_pat_11SECRETSECRETSECRET_geheim";
-const REPO = "c3wyn/wiki";
-const COPY = "(Konflikt iPhone 2026-12-28 1430)";
-const bytes = (text: string) => new TextEncoder().encode(text);
-
-/** Zählt alle Schreibschritte und lässt den Vorgang nach dem gewählten Schritt „sterben“. */
-class Crash {
-  after = Infinity;
-  steps = 0;
-  get dead() {
-    return this.steps >= this.after;
-  }
-  alive() {
-    if (this.dead) throw new Error("App beendet");
-  }
-  async write(run: () => Promise<void>) {
-    this.alive();
-    await run();
-    this.steps++;
-    this.alive();
-  }
-}
-
-async function setup(files: Record<string, FakeFile> = {}) {
-  const github = new FakeGitHub();
-  github.addToken(TOKEN);
-  github.addRepo(REPO, { branches: ["main", "entwurf"] });
-  await github.commit(REPO, files);
-  const vault = new MemoryVault();
-  const secrets = new Map<string, string>();
-  const state: { data: PluginData | null } = { data: null };
-  const crash = new Crash();
-  const clock = { time: new Date(2026, 11, 28, 14, 30) };
-  const hooks: { beforeRequest?: (url: string) => void } = {};
-  const transport: HttpTransport = (request) => {
-    hooks.beforeRequest?.(request.url);
-    return github.transport(request);
-  };
-
-  /** Ein neuer Start des Plugins auf demselben Gerät. */
-  const open = (defaultDeviceName = "iPhone") => {
-    const guarded: VaultAccess = {
-      list: async () => (crash.alive(), vault.list()),
-      listFolder: async (folder) => (crash.alive(), vault.listFolder(folder)),
-      read: async (path) => (crash.alive(), vault.read(path)),
-      create: (path, content) => crash.write(() => vault.create(path, content)),
-      overwrite: (path, content) => crash.write(() => vault.overwrite(path, content)),
-    };
-    return createRepoCourier({
-      http: transport,
-      secrets: {
-        getSecret: (id) => secrets.get(id) ?? null,
-        setSecret: (id, value) => void secrets.set(id, value),
-      },
-      store: {
-        load: async () => (crash.alive(), structuredClone(state.data)),
-        save: (data) => crash.write(async () => void (state.data = structuredClone(data))),
-      },
-      clock: { now: () => clock.time },
-      vault: guarded,
-      defaultDeviceName,
-    });
-  };
-
-  const courier = open();
-  await courier.saveToken(TOKEN);
-  await courier.selectRepository(REPO);
-  github.requests.length = 0;
-  crash.steps = 0;
-
-  const plan = async (using = courier): Promise<SyncPlan> => {
-    const result = await using.planSync();
-    if (!result.ok) throw new Error(result.problem.kind);
-    return result.value;
-  };
-  const run = async (shown: SyncPlan, using = courier): Promise<SyncReport> => {
-    const result = await using.runSync(shown);
-    if (!result.ok) throw new Error(result.problem.kind);
-    return result.value;
-  };
-  const sync = async () => run(await plan());
-  const base = () => state.data?.base?.files ?? null;
-  const blobRequests = () => github.requests.filter((r) => r.url.includes("/git/blobs/")).length;
-
-  return { github, vault, state, crash, clock, hooks, courier, open, plan, run, sync, base, blobRequests };
-}
+import { bytes, COPY, REPO, setup, TOKEN } from "./setup";
 
 describe("Git-Blob-SHA", () => {
   // Erzeugt mit `git hash-object --no-filters`.
@@ -422,17 +326,6 @@ describe("Weitere Syncs", () => {
     expect(t.vault.text(`a ${COPY}.md`)).toBe("lokal");
   });
 
-  it("rührt auf GitHub gelöschte Dateien noch nicht an und behält ihre Basis", async () => {
-    const t = await setup({ "a.md": "a", "weg.md": "w" });
-    await t.sync();
-    await t.github.commit(REPO, { "a.md": "a" });
-
-    await t.sync();
-
-    expect(t.vault.text("weg.md")).toBe("w");
-    expect(t.base()!["weg.md"]).toBeDefined();
-  });
-
   it("verwirft die Basis bei Wechsel von Branch oder Repo", async () => {
     const t = await setup({ "a.md": "A" });
     t.github.addRepo("c3wyn/anderes");
@@ -611,8 +504,9 @@ describe("Abbruch nach jedem Schreibschritt", () => {
     await reference.sync();
     await expectComplete(reference);
     const total = reference.crash.steps;
-    // Basis der gleichen Datei, Kopie, Original, neue Datei, Update und je ihre Basis.
-    expect(total).toBe(8);
+    // Basis der gleichen Datei, Kopie, Original, neue Datei, Update, je ihre Basis
+    // und am Ende der abgeglichene Commit.
+    expect(total).toBe(9);
 
     for (let after = 1; after <= total; after++) {
       const t = await prepare();

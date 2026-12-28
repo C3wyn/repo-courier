@@ -26,7 +26,19 @@ function readBase(raw: unknown, repo: string | null, branch: string | null): Syn
   const readable = Object.values(files).every(
     (sha) => typeof sha === "string" && /^[0-9a-f]{40}$/.test(sha),
   );
-  return readable ? { repo, branch, files: files as Record<string, string> } : null;
+  if (!readable) return null;
+
+  // Beide Angaben fehlen in Daten aus 0.1.0. Sind sie unbrauchbar, zählt nur die Basis.
+  const { synced, declined } = base;
+  return {
+    repo,
+    branch,
+    files: files as Record<string, string>,
+    ...(typeof synced === "string" && /^[0-9a-f]{40}$/.test(synced) ? { synced } : {}),
+    ...(Array.isArray(declined) && declined.every((path) => typeof path === "string")
+      ? { declined: declined as string[] }
+      : {}),
+  };
 }
 
 function record(value: unknown): Record<string, unknown> {

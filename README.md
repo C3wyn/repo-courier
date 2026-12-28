@@ -2,7 +2,7 @@
 
 Obsidian-Plugin, das einen Vault mit einem GitHub-Repository verbindet. Es läuft auch auf dem iPhone und braucht weder ein installiertes Git noch eine zweite App.
 
-> **Früher Teststand (0.1).** Das Plugin lädt bisher nur von GitHub in den Vault und wird von Hand gestartet. Es schreibt nichts auf GitHub. Teste es mit einem neuen, leeren Vault und nicht mit deinen einzigen Notizen.
+> **Früher Teststand (0.1).** Das Plugin lädt bisher nur von GitHub in den Vault. Es schreibt nichts auf GitHub. Teste es mit einem neuen, leeren Vault und nicht mit deinen einzigen Notizen.
 
 ## Voraussetzungen
 
@@ -37,6 +37,16 @@ Neue Versionen holst du in Obsidian über den BRAT-Befehl zum Suchen nach Update
 3. Wähle Repository und Branch.
 4. Tippe auf „Übersicht anzeigen“. Bis hierhin ändert sich im Vault nichts.
 5. Prüfe die Übersicht und bestätige sie.
+
+## 4. Danach
+
+Sobald die erste Übersicht bestätigt ist, holt Repo Courier neue Stände von selbst: beim Öffnen von Obsidian und bei der Rückkehr in die App. Sofort synchronisieren kannst du mit dem Ribbon-Knopf oder dem Befehl „Repo Courier: Jetzt synchronisieren“. Nach einem Wechsel von Repository oder Branch bestätigst du zuerst wieder eine Übersicht.
+
+- Ohne Änderungen erscheint nichts. Bei Änderungen siehst du eine kurze Zusammenfassung. Fehler und Konflikte bleiben stehen, bis du sie antippst.
+- Ohne Verbindung meldet sich nur ein Sync, den du selbst startest.
+- Wird eine Datei auf GitHub gelöscht, wandert die unveränderte lokale Datei in den Ordner `.trash` deines Vaults. Hast du sie geändert, bleibt sie auf dem Gerät.
+- Ab 5 Löschungen in einem Sync fragt das Plugin nach. „Nicht jetzt“ löscht nichts. Automatisch fragt es erst wieder, wenn sich die Liste ändert, ein Sync von Hand fragt immer.
+- Dateien, die du lokal gelöscht hast, werden wiederhergestellt.
 
 ## Gut zu wissen
 

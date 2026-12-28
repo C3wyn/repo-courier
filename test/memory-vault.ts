@@ -10,6 +10,13 @@ export class MemoryVault implements VaultAccess {
   /** Schreiben dieser Pfade scheitert. */
   readonly locked = new Set<string>();
 
+  /** Text, der in offenen Editoren steht und noch nicht in der Datei. */
+  readonly editors = new Map<string, string>();
+  /** Diese Editoren lassen sich nicht speichern. */
+  readonly stuck = new Set<string>();
+  /** Inhalt des Ordners `.trash`. */
+  readonly trashed = new Map<string, Uint8Array>();
+
   /** Wie unter Windows: Groß- und Kleinschreibung treffen dieselbe Datei. */
   ignoresCase = false;
 
@@ -58,6 +65,29 @@ export class MemoryVault implements VaultAccess {
     const found = this.find(path);
     if (found === undefined) throw new Error("File does not exist.");
     this.write(found, path, content);
+  }
+
+  async saveEditors(path?: string) {
+    let all = true;
+    for (const [open, text] of [...this.editors]) {
+      if (path !== undefined && open.normalize("NFC") !== path.normalize("NFC")) continue;
+      if (this.stuck.has(open)) {
+        all = false;
+        continue;
+      }
+      this.put(open, text);
+      this.editors.delete(open);
+    }
+    return all;
+  }
+
+  async trash(path: string) {
+    const content = this.files.get(path);
+    if (content === undefined || this.unindexed.has(path)) return false;
+    if (this.locked.has(path)) throw new Error("EPERM");
+    this.files.delete(path);
+    this.trashed.set(path, content);
+    return true;
   }
 
   private write(name: string, path: string, content: Uint8Array) {

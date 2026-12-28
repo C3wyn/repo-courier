@@ -43,6 +43,10 @@ export interface SyncBase {
   branch: string;
   /** Pfad in NFC → Git-Blob-SHA. */
   files: Record<string, string>;
+  /** Zuletzt vollständig abgeglichener Commit. Fehlt er, wird der Stand neu gelesen. */
+  synced?: string;
+  /** Abgelehnte Löschungen (Basispfade, sortiert). */
+  declined?: string[];
 }
 
 /**
@@ -60,6 +64,16 @@ export interface VaultAccess {
   create(path: string, content: Uint8Array): Promise<void>;
   /** Ersetzt den Inhalt einer vorhandenen Datei. */
   overwrite(path: string, content: Uint8Array): Promise<void>;
+  /**
+   * Speichert offene Editoren, ohne Pfad alle.
+   * `false`: Ein Editor zeigt weiterhin anderen Text, als in der Datei steht.
+   */
+  saveEditors(path?: string): Promise<boolean>;
+  /**
+   * Verschiebt eine Datei in den Ordner `.trash` des Vaults.
+   * `false`: Der Vault kennt die Datei nicht, sie bleibt liegen.
+   */
+  trash(path: string): Promise<boolean>;
 }
 
 export interface Clock {

@@ -1,7 +1,10 @@
 import { Platform, Plugin, requestUrl } from "obsidian";
 import { createRepoCourier, type HttpTransport } from "../core";
 import { texts } from "../texts";
+import { createSyncTrigger } from "../trigger";
 import { RepoCourierSettingTab } from "./settings-tab";
+import { SyncModal } from "./sync-modal";
+import { createDeletionPrompt, showMessage } from "./ui";
 import { createVaultAccess } from "./vault-access";
 
 const http: HttpTransport = async ({ method, url, headers }) => {
@@ -11,15 +14,36 @@ const http: HttpTransport = async ({ method, url, headers }) => {
 
 export default class RepoCourierPlugin extends Plugin {
   override onload(): void {
+    const clock = { now: () => new Date() };
     const courier = createRepoCourier({
       http,
       secrets: this.app.secretStorage,
       store: { load: () => this.loadData(), save: (data) => this.saveData(data) },
-      clock: { now: () => new Date() },
-      vault: createVaultAccess(this.app.vault),
+      clock,
+      vault: createVaultAccess(this.app),
       defaultDeviceName: platformName(),
     });
-    this.addSettingTab(new RepoCourierSettingTab(this.app, this, courier));
+    const confirmDeletions = createDeletionPrompt(this.app, this);
+    const openOverview = () => new SyncModal(this.app, courier, confirmDeletions).open();
+    this.addSettingTab(new RepoCourierSettingTab(this.app, this, courier, openOverview));
+
+    const trigger = createSyncTrigger(
+      courier,
+      { openOverview, confirmDeletions, showMessage },
+      clock,
+    );
+    this.register(() => trigger.stop());
+    this.addRibbonIcon("refresh-cw", texts.commandSync, () => void trigger.manual());
+    this.addCommand({
+      id: "sync",
+      name: texts.commandSync,
+      callback: () => void trigger.manual(),
+    });
+    // iOS pausiert Obsidian oft nur, dann gibt es keinen neuen Start.
+    this.registerDomEvent(document, "visibilitychange", () => {
+      if (document.visibilityState === "visible") void trigger.automatic();
+    });
+    this.app.workspace.onLayoutReady(() => void trigger.automatic());
   }
 }
 

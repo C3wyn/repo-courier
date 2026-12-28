@@ -1,7 +1,6 @@
 import { type App, type Plugin, PluginSettingTab, Setting } from "obsidian";
 import type { ConnectionState, RepoCourier, Repository } from "../core";
 import { problemMessage, texts } from "../texts";
-import { SyncModal } from "./sync-modal";
 
 interface Message {
   text: string;
@@ -25,6 +24,7 @@ export class RepoCourierSettingTab extends PluginSettingTab {
     app: App,
     plugin: Plugin,
     private readonly courier: RepoCourier,
+    private readonly openOverview: () => void,
   ) {
     super(app, plugin);
   }
@@ -165,7 +165,7 @@ export class RepoCourierSettingTab extends PluginSettingTab {
           .setButtonText(texts.syncButton)
           .setCta()
           .setDisabled(this.busy)
-          .onClick(() => new SyncModal(this.app, this.courier).open()),
+          .onClick(() => this.openOverview()),
       );
   }
 

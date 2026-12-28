@@ -139,7 +139,7 @@ describe("Gemerkter Ausgang der Syncs", () => {
     await t.courier.sync();
 
     expect(await status(t)).toMatchObject({
-      openDeletions: ["1.md", "2.md", "3.md", "4.md", "5.md"],
+      pendingDeletions: ["1.md", "2.md", "3.md", "4.md", "5.md"],
       skipped: [
         { path: "Doppelt.md", reason: "collision" },
         { path: "doppelt.md", reason: "collision" },
@@ -149,7 +149,7 @@ describe("Gemerkter Ausgang der Syncs", () => {
       localOnly: [],
     });
     t.vault.files.delete("1.md");
-    expect((await status(t)).openDeletions).toHaveLength(4);
+    expect((await status(t)).pendingDeletions).toHaveLength(4);
   });
 
   it("speichert weder Token noch Inhalte oder Antworttexte", async () => {

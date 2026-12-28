@@ -40,17 +40,27 @@ export class MemoryVault implements VaultAccess {
   }
 
   async listFolder(folder: string) {
-    const prefix = folder ? `${folder}/` : "";
-    return [...this.files.keys()]
-      .filter((path) => path.startsWith(prefix) && !path.slice(prefix.length).includes("/"))
-      .map((path) => path.slice(prefix.length));
+    return this.children([...this.files.keys()], folder);
+  }
+
+  private fold(path: string): string {
+    return this.ignoresCase ? path.normalize("NFC").toLowerCase() : path.normalize("NFC");
+  }
+
+  /** Namen direkt in `folder`, gefunden wie vom Dateisystem. */
+  private children(paths: string[], folder: string): string[] {
+    const depth = folder ? folder.split("/").length : 0;
+    const names = paths
+      .map((path) => path.split("/"))
+      .filter((parts) => parts.length === depth + 1)
+      .filter((parts) => this.fold(parts.slice(0, depth).join("/")) === this.fold(folder))
+      .map((parts) => parts[depth]!);
+    return [...new Set(names)];
   }
 
   /** Dateisysteme von iOS unterscheiden NFC und NFD nicht. */
   private find(path: string): string | undefined {
-    const key = (name: string) =>
-      this.ignoresCase ? name.normalize("NFC").toLowerCase() : name.normalize("NFC");
-    return [...this.files.keys()].find((name) => key(name) === key(path));
+    return [...this.files.keys()].find((name) => this.fold(name) === this.fold(path));
   }
 
   async read(path: string) {
@@ -69,10 +79,7 @@ export class MemoryVault implements VaultAccess {
   }
 
   async listSubfolders(folder: string) {
-    const prefix = folder ? `${folder}/` : "";
-    return this.allFolders()
-      .filter((path) => path.startsWith(prefix) && !path.slice(prefix.length).includes("/"))
-      .map((path) => path.slice(prefix.length));
+    return this.children(this.allFolders(), folder);
   }
 
   async createFolder(path: string) {

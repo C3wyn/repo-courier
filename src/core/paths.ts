@@ -11,6 +11,12 @@ export const foldKey = (path: string) =>
 export const isUnsafePath = (path: string) =>
   path.includes("\\") || path.split("/").some((part) => part === "" || part === "." || part === "..");
 
+/** Der Name, der für `wanted` steht: gleich, in anderer Normalform oder anderer Schreibweise. */
+export const findName = (names: string[], wanted: string) =>
+  names.find((name) => name === wanted) ??
+  names.find((name) => pathKey(name) === pathKey(wanted)) ??
+  names.find((name) => foldKey(name) === foldKey(wanted));
+
 export const isHiddenPath = (path: string) => path.split("/").some((part) => part.startsWith("."));
 
 /** Macht aus einem Gerätenamen einen Teil eines Dateinamens, der auf iOS und Windows erlaubt ist. */
@@ -35,10 +41,12 @@ function splitPath(path: string) {
 
 export const folderOf = (path: string) => splitPath(path).folder;
 
+/** Zweistellig, für Datum und Uhrzeit. */
+export const two = (value: number) => String(value).padStart(2, "0");
+
 /** `Notiz (Konflikt iPhone 2026-12-28 1430).md`, ab `number` 2 mit angehängter Nummer. */
 export function conflictPath(path: string, device: string, time: Date, number: number): string {
   const { folder, stem, extension } = splitPath(path);
-  const two = (value: number) => String(value).padStart(2, "0");
   const stamp =
     `${time.getFullYear()}-${two(time.getMonth() + 1)}-${two(time.getDate())} ` +
     `${two(time.getHours())}${two(time.getMinutes())}`;

@@ -49,6 +49,7 @@ Sobald die erste Übersicht bestätigt ist, holt Repo Courier neue Stände von s
 - Nennt GitHub ein Ablaufdatum des Tokens, warnt das Plugin ab 7 Tagen davor, höchstens einmal am Tag.
 - Ab 5 Löschungen in einem Sync fragt das Plugin nach. „Nicht jetzt“ löscht nichts. Automatisch fragt es erst wieder, wenn sich die Liste ändert, ein Sync von Hand fragt immer.
 - Dateien, die du lokal gelöscht hast, werden wiederhergestellt.
+- Gibt es einen Ordner lokal schon in anderer Schreibweise, landen die Dateien darin. Ein zweiter entsteht nicht.
 - Ordner aus dem Repository werden auch dann angelegt, wenn sie bis auf eine `.gitkeep` leer sind. Verschwindet ein Ordner auf GitHub, bleibt er auf dem Gerät stehen.
 
 ## 5. Status ansehen

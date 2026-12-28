@@ -1,6 +1,7 @@
 // Alles, was der Sync-Kern von außen bekommt.
 
 import type { Problem } from "./problem";
+import type { SkipReason } from "./sync";
 
 export interface HttpRequest {
   method: string;
@@ -57,8 +58,8 @@ export interface StoredStatus {
   /** Ende des letzten Syncs, der nicht abgebrochen ist (ISO 8601). */
   lastSync?: string;
   lastError?: { time: string; problem: StoredProblem };
-  openDeletions: string[];
-  skipped: { path: string; reason: "collision" | "unsafe" | "unreadable" | "unindexed" | "blocked" }[];
+  pendingDeletions: string[];
+  skipped: { path: string; reason: SkipReason }[];
   deferred: string[];
   failed: { path: string; problem: StoredProblem }[];
   remoteEmpty: boolean;

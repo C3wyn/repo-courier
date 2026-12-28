@@ -105,3 +105,61 @@ describe("Ordner in Obsidian", () => {
     await expect(setup({ a: "file" }).createFolder("a")).rejects.toThrow();
   });
 });
+
+describe("Editor nach eigenem Schreiben", () => {
+  /** Der Editor lädt erst nach, wenn der Test es sagt. */
+  function open() {
+    const file = { path: "a.md" };
+    const state = { disk: "alt", shown: "alt", saves: 0 };
+    const view = Object.assign(new (TextFileView as unknown as new () => object)(), {
+      file,
+      getViewData: () => state.shown,
+      save: async () => {
+        state.saves++;
+        state.disk = state.shown;
+      },
+    });
+    const app = {
+      workspace: { iterateAllLeaves: (visit: (leaf: unknown) => void) => visit({ view }) },
+      vault: {
+        adapter: {},
+        read: async () => state.disk,
+        getFileByPath: () => file,
+        modifyBinary: async (_file: unknown, data: ArrayBuffer) =>
+          void (state.disk = new TextDecoder().decode(data)),
+      },
+    };
+    const vault = createVaultAccess(app as unknown as App);
+    const overwrite = (text: string) => vault.overwrite("a.md", new TextEncoder().encode(text));
+    return { vault, state, overwrite };
+  }
+
+  it("schreibt den veralteten Text nicht zurück", async () => {
+    const t = open();
+    await t.overwrite("neu");
+
+    expect(await t.vault.saveEditors()).toBe(false);
+    expect(await t.vault.saveEditors("a.md")).toBe(false);
+    expect(t.state).toMatchObject({ disk: "neu", saves: 0 });
+  });
+
+  it("speichert im Zweifel nicht und lässt den getippten Text im Editor", async () => {
+    const t = open();
+    await t.overwrite("neu");
+    t.state.shown = "alt und getippt";
+
+    expect(await t.vault.saveEditors("a.md")).toBe(false);
+    expect(t.state).toMatchObject({ disk: "neu", shown: "alt und getippt", saves: 0 });
+  });
+
+  it("speichert Getipptes wieder, sobald der Editor nachgeladen hat", async () => {
+    const t = open();
+    await t.overwrite("neu");
+    t.state.shown = "neu";
+    expect(await t.vault.saveEditors("a.md")).toBe(true);
+    t.state.shown = "neu und getippt";
+
+    expect(await t.vault.saveEditors("a.md")).toBe(true);
+    expect(t.state.disk).toBe("neu und getippt");
+  });
+});

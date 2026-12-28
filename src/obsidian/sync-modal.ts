@@ -143,7 +143,7 @@ function reportGroups(report: SyncReport): Group[] {
     { title: texts.groupUpdated, lines: report.updated },
     { title: texts.groupTrashed, lines: report.trashed },
     { title: texts.groupReleased, lines: report.released },
-    { title: texts.groupOpenDeletions, lines: report.openDeletions },
+    { title: texts.groupPendingDeletions, lines: report.pendingDeletions },
     {
       title: texts.groupSkipped,
       lines: report.skipped.map(({ path, reason }) => `${path}: ${texts.skipReasons[reason]}`),
@@ -161,7 +161,7 @@ function summary(report: SyncReport): string {
       released: report.released.length,
       conflicts: report.conflicts.length,
       open: report.failed.length + report.deferred.length + report.skipped.length,
-      waiting: report.openDeletions.length,
+      waiting: report.pendingDeletions.length,
       folders: report.createdFolders.length,
     },
     report.aborted !== null,

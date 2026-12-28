@@ -4,6 +4,7 @@ import { gitBlobSha } from "./sha1";
 import type { GitHub, TreeEntry } from "./github";
 import {
   conflictPath,
+  findName,
   foldKey,
   folderOf,
   isConflictCopyName,
@@ -11,6 +12,7 @@ import {
   isUnsafePath,
   pathKey,
 } from "./paths";
+import { folderResolver } from "./folders";
 import type { VaultAccess } from "./ports";
 import { type Problem, ProblemError } from "./problem";
 
@@ -20,17 +22,20 @@ export interface Conflict {
   copy: string;
 }
 
-export type SkipReason =
+export const skipReasons = [
   /** Mehrere Pfade auf GitHub unterscheiden sich nur in der Schreibweise. */
-  | "collision"
+  "collision",
   /** Der Pfad enthält „..“, „\“ oder leere Bestandteile. */
-  | "unsafe"
+  "unsafe",
   /** Die lokale Datei ließ sich nicht lesen. */
-  | "unreadable"
+  "unreadable",
   /** Auf GitHub gelöscht, aber der Vault kennt die lokale Datei nicht. */
-  | "unindexed"
+  "unindexed",
   /** An der Stelle eines Ordners liegt lokal eine Datei. */
-  | "blocked";
+  "blocked",
+] as const;
+
+export type SkipReason = (typeof skipReasons)[number];
 
 export interface Skipped {
   path: string;
@@ -82,7 +87,7 @@ export interface SyncReport {
   trashed: string[];
   released: string[];
   /** Noch nicht ausgeführte Löschungen. */
-  openDeletions: string[];
+  pendingDeletions: string[];
   skipped: Skipped[];
   remoteEmpty: boolean;
   /** Seit dem Einlesen geändert und deshalb nicht angefasst. */
@@ -170,12 +175,12 @@ export async function createPlan(
   for (const { path } of files) spellings.set(foldKey(path), (spellings.get(foldKey(path)) ?? 0) + 1);
   const taken = new Set(spellings.keys());
   const work: Work = { steps: [], matching: [], time, device, taken, deletions: [], forget: [] };
+  const folders = folderResolver(vault);
   // GitHub-Pfade, die lokal eine Datei anderer Schreibweise treffen.
   const aliased = new Set<string>();
 
   for (const { path: remotePath, sha: remoteSha } of files) {
     const key = pathKey(remotePath);
-    const path = local.get(key) ?? remotePath;
     if (isUnsafePath(remotePath)) {
       plan.skipped.push({ path: remotePath, reason: "unsafe" });
       continue;
@@ -185,8 +190,13 @@ export async function createPlan(
       continue;
     }
 
+    let path = local.get(key) ?? remotePath;
     let content: Uint8Array | null;
     try {
+      if (!local.has(key)) {
+        path = await folders.resolve(remotePath);
+        path = local.get(pathKey(path)) ?? path;
+      }
       // Fragt das Dateisystem, nicht das Verzeichnis des Vaults: das kann unvollständig sein.
       content = await vault.read(path);
     } catch {
@@ -223,7 +233,7 @@ export async function createPlan(
     }
   }
 
-  await planFolders(vault, entries, plan);
+  await planFolders(vault, folders.subfolders, entries, plan);
 
   // Ordner zählen nicht: An die Stelle einer Datei kann ein Ordner getreten sein.
   const present = entries.filter((entry) => entry.type !== "tree");
@@ -245,9 +255,13 @@ export async function createPlan(
         work.forget.push(key);
         continue;
       }
-      const path = local.get(key) ?? key;
+      let path = local.get(key) ?? key;
       let content: Uint8Array | null;
       try {
+        if (!local.has(key)) {
+          path = await folders.resolve(key);
+          path = local.get(pathKey(path)) ?? path;
+        }
         content = await vault.read(path);
       } catch {
         plan.skipped.push({ path, reason: "unreadable" });
@@ -257,7 +271,7 @@ export async function createPlan(
       else if (gitBlobSha(content) !== baseSha) {
         work.forget.push(key);
         plan.released.push(path);
-      } else if (!local.has(key)) plan.skipped.push({ path, reason: "unindexed" });
+      } else if (!local.has(pathKey(path))) plan.skipped.push({ path, reason: "unindexed" });
       else {
         plan.deletions.push(path);
         work.deletions.push({ path, key, sha: baseSha });
@@ -279,7 +293,12 @@ export async function createPlan(
  * Ordner aus dem Tree, die lokal fehlen, auch wenn darin nur Verstecktes liegt. Ein vorhandener
  * Ordner anderer Schreibweise oder Normalform wird mitbenutzt.
  */
-async function planFolders(vault: VaultAccess, entries: TreeEntry[], plan: SyncPlan): Promise<void> {
+async function planFolders(
+  vault: VaultAccess,
+  subfolders: (folder: string) => Promise<string[]>,
+  entries: TreeEntry[],
+  plan: SyncPlan,
+): Promise<void> {
   const spellings = new Map<string, number>();
   for (const { path } of entries) {
     spellings.set(foldKey(path), (spellings.get(foldKey(path)) ?? 0) + 1);
@@ -293,15 +312,6 @@ async function planFolders(vault: VaultAccess, entries: TreeEntry[], plan: SyncP
   const resolved = new Map<string, { path: string; missing: boolean }>([
     ["", { path: "", missing: false }],
   ]);
-  const listings = new Map<string, Promise<string[]>>();
-  const subfolders = (parent: string) => {
-    const listing = listings.get(parent) ?? vault.listSubfolders(parent);
-    listings.set(parent, listing);
-    return listing;
-  };
-  const find = (names: string[], wanted: string) =>
-    names.find((name) => pathKey(name) === pathKey(wanted)) ??
-    names.find((name) => foldKey(name) === foldKey(wanted));
 
   for (const remotePath of folders) {
     const parent = resolved.get(folderOf(remotePath));
@@ -312,13 +322,13 @@ async function planFolders(vault: VaultAccess, entries: TreeEntry[], plan: SyncP
     try {
       const existing = parent.missing
         ? undefined
-        : find(await subfolders(parent.path), name);
+        : findName(await subfolders(parent.path), name);
       if (collides) {
         // Ein vorhandener Ordner bleibt, aber keine der Schreibweisen wird neu angelegt.
         if (existing === undefined) plan.skipped.push({ path: remotePath, reason: "collision" });
       } else if (existing !== undefined) {
         resolved.set(remotePath, { path: at(existing), missing: false });
-      } else if (!parent.missing && find(await vault.listFolder(parent.path), name) !== undefined) {
+      } else if (!parent.missing && findName(await vault.listFolder(parent.path), name) !== undefined) {
         plan.skipped.push({ path: at(name), reason: "blocked" });
       } else {
         resolved.set(remotePath, { path: at(name), missing: true });
@@ -392,7 +402,7 @@ export async function executePlan(execution: Execution): Promise<SyncReport> {
     matched: 0,
     trashed: [],
     released: [],
-    openDeletions: [],
+    pendingDeletions: [],
     skipped: [...plan.skipped],
     remoteEmpty: plan.remoteEmpty,
     deferred: [],
@@ -417,7 +427,7 @@ export async function executePlan(execution: Execution): Promise<SyncReport> {
     if (!(await guard(report, step.path, () => executeStep(execution, step, report)))) break;
   }
   if (!report.aborted) await executeDeletions(execution, report);
-  else report.openDeletions = [...plan.deletions];
+  else report.pendingDeletions = [...plan.deletions];
 
   const complete =
     !report.aborted &&
@@ -425,7 +435,7 @@ export async function executePlan(execution: Execution): Promise<SyncReport> {
     report.deferred.length === 0 &&
     report.failed.length === 0 &&
     report.skipped.length === 0 &&
-    report.openDeletions.length === 0;
+    report.pendingDeletions.length === 0;
   if (complete) {
     // Ohne diese Angabe liest der nächste Sync nur den Stand neu.
     await save({ synced: plan.commit }).catch(() => {});
@@ -461,7 +471,7 @@ async function executeDeletions(execution: Execution, report: SyncReport): Promi
     const asked = manual || JSON.stringify(keys) !== JSON.stringify(declined);
     const answer = asked ? await execution.confirmDeletions?.([...plan.deletions]) : null;
     if (answer !== true) {
-      report.openDeletions = [...plan.deletions];
+      report.pendingDeletions = [...plan.deletions];
       if (answer === false) await save({ declined: keys });
       return;
     }
@@ -476,14 +486,14 @@ async function executeDeletions(execution: Execution, report: SyncReport): Promi
       if (!unchanged) {
         report.deferred.push(path);
       } else if (await vault.trash(path)) {
-        await save({ remove: [key] });
         report.trashed.push(path);
+        await save({ remove: [key] });
       } else {
         report.skipped.push({ path, reason: "unindexed" });
       }
     });
     if (!proceed) {
-      report.openDeletions = plan.deletions.slice(index);
+      report.pendingDeletions = plan.deletions.slice(index);
       return;
     }
   }
@@ -533,15 +543,16 @@ async function executeStep(
     if (!found.exists) await vault.create(found.copy, before.current!);
     if (!(await unchanged())) return;
     await vault.overwrite(path, content);
-    await save({ set: [[key, remoteSha]] });
+    // Erst melden, dann speichern: Was geschrieben ist, erfährt der Nutzer auf jeden Fall.
     report.conflicts.push({ path, copy: found.copy });
+    await save({ set: [[key, remoteSha]] });
     return;
   }
 
   if (step.kind === "download") await vault.create(path, content);
   else await vault.overwrite(path, content);
-  await save({ set: [[key, remoteSha]] });
   (step.kind === "download" ? report.downloaded : report.updated).push(path);
+  await save({ set: [[key, remoteSha]] });
 }
 
 /** Fehlt dem Gerät keine Datei der Basis? Im Zweifel `false`, dann wird voll abgeglichen. */
@@ -554,12 +565,15 @@ export async function hasAllFiles(
     const folder = folderOf(path);
     folders.set(folder, [...(folders.get(folder) ?? []), path]);
   }
+  const { resolve } = folderResolver(vault);
   try {
-    for (const [folder, paths] of folders) {
+    for (const paths of folders.values()) {
+      // Lokal kann der Ordner anders geschrieben sein als in der Basis.
+      const folder = folderOf(await resolve(paths[0]!));
       const names = new Set((await vault.listFolder(folder)).map(pathKey));
       for (const path of paths) {
         const name = path.slice(path.lastIndexOf("/") + 1);
-        if (!names.has(name) && (await vault.read(path)) === null) return false;
+        if (!names.has(name) && (await vault.read(await resolve(path))) === null) return false;
       }
     }
   } catch {

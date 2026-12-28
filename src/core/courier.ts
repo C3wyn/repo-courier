@@ -2,7 +2,7 @@
 
 import { readData } from "./data";
 import { createGitHub, type GitHub, type Repository } from "./github";
-import { cleanDeviceName } from "./paths";
+import { cleanDeviceName, two } from "./paths";
 import type {
   Clock,
   DataStore,
@@ -29,10 +29,10 @@ import {
   emptyStatus,
   errorStatus,
   readDate,
-  readProblem,
   reportStatus,
   sameSkipped,
   scanLocal,
+  toProblem,
   upToDateStatus,
 } from "./status";
 
@@ -88,7 +88,7 @@ export interface StatusOverview {
   lastError: { time: Date; problem: Problem } | null;
   token: { expires: Date; soon: boolean } | null;
   conflictCopies: ConflictCopy[];
-  openDeletions: string[];
+  pendingDeletions: string[];
   skipped: Skipped[];
   deferred: string[];
   failed: { path: string; problem: Problem }[];
@@ -142,6 +142,8 @@ export function createRepoCourier(dependencies: Dependencies): RepoCourier {
   const plans = new WeakMap<SyncPlan, Work>();
   let syncing = false;
   let idle = Promise.resolve();
+  /** Erfüllt, sobald kein Status mehr den Vault liest. */
+  let reading: Promise<unknown> = Promise.resolve();
   let writing: Promise<unknown> = Promise.resolve();
 
   const load = async () => readData(await store.load());
@@ -184,8 +186,8 @@ export function createRepoCourier(dependencies: Dependencies): RepoCourier {
     return skippedKnown;
   }
 
-  /** Vermerkt, woran ein Sync gescheitert ist. */
-  async function noting<T>(
+  /** Vermerkt, woran eine Übersicht oder ein Sync gescheitert ist. */
+  async function recordingFailure<T>(
     target: { repo: string; branch: string },
     run: () => Promise<T>,
   ): Promise<T> {
@@ -259,11 +261,21 @@ export function createRepoCourier(dependencies: Dependencies): RepoCourier {
     let release = () => {};
     idle = new Promise((resolve) => (release = resolve));
     try {
+      // Ein laufender Status speichert Editoren und liest Dateien: erst danach wird geschrieben.
+      await reading;
       return await run();
     } finally {
       syncing = false;
       release();
     }
+  }
+
+  /** Wartet auf Übersicht oder Sync und hält neue so lange zurück, bis er fertig ist. */
+  async function between<T>(run: () => Promise<T>): Promise<T> {
+    while (syncing) await idle;
+    const result = run();
+    reading = Promise.allSettled([reading, result]);
+    return result;
   }
 
   async function selection() {
@@ -373,18 +385,22 @@ export function createRepoCourier(dependencies: Dependencies): RepoCourier {
     planSync: () =>
       attempt(() =>
         exclusively(async () => {
-          const api = await connect();
-          const { repo, branch } = await selection();
-          const { plan, work } = await prepare(api, await api.head(repo, branch));
-          plans.set(plan, work);
-          return plan;
+          const create = async () => {
+            const api = await connect();
+            const { repo, branch } = await selection();
+            const { plan, work } = await prepare(api, await api.head(repo, branch));
+            plans.set(plan, work);
+            return plan;
+          };
+          const { repo, branch } = await load();
+          return repo && branch ? recordingFailure({ repo, branch }, create) : create();
         }),
       ),
 
     runSync: (plan, onProgress, confirmDeletions) =>
       attempt(() =>
         exclusively(async () => {
-          const report = await noting(plan, async () => {
+          const report = await recordingFailure(plan, async () => {
             const api = await connect();
             const work = plans.get(plan);
             if (!work) throw new ProblemError({ kind: "planOutdated" });
@@ -401,7 +417,7 @@ export function createRepoCourier(dependencies: Dependencies): RepoCourier {
         exclusively(async (): Promise<SyncOutcome> => {
           const { base } = await load();
           if (!base) return { status: "needsOverview" };
-          return noting(base, async () => {
+          return recordingFailure(base, async () => {
             const api = await connect();
             const commit = await api.head(base.repo, base.branch);
             if (base.synced === commit && (await hasAllFiles(vault, base.files))) {
@@ -416,7 +432,7 @@ export function createRepoCourier(dependencies: Dependencies): RepoCourier {
       ),
 
     status: () =>
-      attempt(async () => {
+      attempt(() => between(async () => {
         const data = await load();
         const { repo, branch, base, status } = data;
         const local = base ? await scanLocal(vault, base.files) : null;
@@ -424,27 +440,27 @@ export function createRepoCourier(dependencies: Dependencies): RepoCourier {
         const unreadable = (local?.unreadable ?? [])
           .filter((path) => !stored.some((skipped) => skipped.path === path))
           .map((path) => ({ path, reason: "unreadable" as const }));
-        const failed = (status?.failed ?? []).flatMap(({ path, problem }) => {
-          const read = readProblem(problem);
-          return read ? [{ path, problem: read }] : [];
-        });
+        const failed = (status?.failed ?? []).map(({ path, problem }) => ({
+          path,
+          problem: toProblem(problem),
+        }));
         // Was schon als übersprungen oder offen genannt ist, ist nicht „nur auf dem Gerät“.
         const listed = new Set(
           [...stored, ...failed].map(({ path }) => path).concat(status?.deferred ?? []),
         );
         const gone = new Set(local?.deleted ?? []);
         const lastError = status?.lastError;
-        const errorTime = readDate(lastError?.time);
-        const problem = readProblem(lastError?.problem);
         return {
           repo,
           branch,
           confirmed: base !== null,
-          lastSync: readDate(status?.lastSync),
-          lastError: errorTime && problem ? { time: errorTime, problem } : null,
+          lastSync: status?.lastSync ? new Date(status.lastSync) : null,
+          lastError: lastError
+            ? { time: new Date(lastError.time), problem: toProblem(lastError.problem) }
+            : null,
           token: expiry(data),
           conflictCopies: local?.conflictCopies ?? [],
-          openDeletions: (status?.openDeletions ?? []).filter((path) => !gone.has(path)),
+          pendingDeletions: (status?.pendingDeletions ?? []).filter((path) => !gone.has(path)),
           skipped: [...stored, ...unreadable],
           deferred: status?.deferred ?? [],
           failed,
@@ -453,7 +469,7 @@ export function createRepoCourier(dependencies: Dependencies): RepoCourier {
           localOnly: (local?.localOnly ?? []).filter((path) => !listed.has(path)),
           deleted: local?.deleted ?? [],
         };
-      }),
+      })),
 
     async tokenWarning() {
       const data = await load();
@@ -461,7 +477,6 @@ export function createRepoCourier(dependencies: Dependencies): RepoCourier {
       const now = clock.now();
       // Ein abgelaufener Token meldet sich schon als Fehler beim Sync.
       if (!token?.soon || token.expires <= now) return null;
-      const two = (value: number) => String(value).padStart(2, "0");
       const today = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
       if (data.tokenWarned === today) return null;
       await change((current) => ({ ...current, tokenWarned: today })).catch(() => {});

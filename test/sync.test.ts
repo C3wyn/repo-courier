@@ -61,7 +61,9 @@ describe("Übersicht", () => {
     const result = await t.courier.planSync();
 
     expect(result).toEqual({ ok: false, problem: { kind: "truncatedTree" } });
-    expect(t.crash.steps).toBe(0);
+    // Gespeichert wird nur der Fehler im Status.
+    expect(t.vault.writes).toEqual([]);
+    expect(t.base()).toBeNull();
     expect(!result.ok && problemMessage(result.problem)).toContain("gekürzt");
   });
 

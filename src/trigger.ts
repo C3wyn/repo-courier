@@ -133,7 +133,7 @@ export function reportMessage(
     (list) => list.length > 0,
   );
   // Wartende Löschungen nennt nur ein von Hand gestarteter Sync.
-  const waiting = manual && report.openDeletions.length > 0;
+  const waiting = manual && report.pendingDeletions.length > 0;
   if (!changed && errors.length === 0 && !waiting) return null;
 
   const summary = texts.summary(
@@ -144,7 +144,7 @@ export function reportMessage(
       released: released.length,
       conflicts: conflicts.length,
       open: report.failed.length + report.deferred.length + report.skipped.length,
-      waiting: report.openDeletions.length,
+      waiting: report.pendingDeletions.length,
       folders: report.createdFolders.length,
     },
     aborted !== null,

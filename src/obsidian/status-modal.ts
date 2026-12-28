@@ -76,7 +76,7 @@ export class StatusModal extends Modal {
         title: texts.statusGroupCopies,
         lines: status.conflictCopies.map(({ path }) => this.fileLine(path)),
       },
-      { title: texts.groupOpenDeletions, lines: status.openDeletions },
+      { title: texts.groupPendingDeletions, lines: status.pendingDeletions },
       {
         title: texts.groupSkipped,
         lines: status.skipped.map(({ path, reason }) => `${path}: ${texts.skipReasons[reason]}`),

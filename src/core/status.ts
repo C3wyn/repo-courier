@@ -1,10 +1,11 @@
 // Was die Statusansicht zeigt: der gemerkte Ausgang der Syncs und die lokalen Änderungen. Intern.
 
+import { folderResolver } from "./folders";
 import { foldKey, folderOf, isConflictCopyName, isHiddenPath, pathKey } from "./paths";
 import type { StoredProblem, StoredStatus, VaultAccess } from "./ports";
 import type { Permission, Problem } from "./problem";
 import { gitBlobSha } from "./sha1";
-import { inVault, saveEditors, type Skipped, type SkipReason, type SyncReport } from "./sync";
+import { inVault, saveEditors, type Skipped, skipReasons, type SyncReport } from "./sync";
 
 export interface ConflictCopy {
   path: string;
@@ -25,7 +26,7 @@ export interface LocalChanges {
 export const emptyStatus = (repo: string, branch: string): StoredStatus => ({
   repo,
   branch,
-  openDeletions: [],
+  pendingDeletions: [],
   skipped: [],
   deferred: [],
   failed: [],
@@ -43,10 +44,10 @@ export function upToDateStatus(status: StoredStatus, time: Date): StoredStatus {
 }
 
 export function reportStatus(status: StoredStatus, report: SyncReport, time: Date): StoredStatus {
-  const { openDeletions, skipped, deferred, failed, remoteEmpty, aborted } = report;
+  const { pendingDeletions, skipped, deferred, failed, remoteEmpty, aborted } = report;
   const next: StoredStatus = {
     ...status,
-    openDeletions,
+    pendingDeletions,
     skipped,
     deferred,
     failed: failed.map(({ path, problem }) => ({ path, problem: storeProblem(problem) })),
@@ -91,26 +92,48 @@ export function storeProblem(problem: Problem): StoredProblem {
   return problem;
 }
 
-const plainKinds = [
-  "noToken", "auth", "notFound", "offline", "emptyRepo", "storage", "noRepo",
-  "truncatedTree", "vault", "state", "corrupt", "busy", "planOutdated",
-] as const;
+type Kind = Problem["kind"];
+type Readers = {
+  [K in Kind]: (raw: Record<string, unknown>) => Extract<Problem, { kind: K }> | null;
+};
+
+/** Je Fehlerart ein Leser. Fehlt eine Art, scheitert der Typecheck. */
+const readers: Readers = {
+  noToken: () => ({ kind: "noToken" }),
+  auth: () => ({ kind: "auth" }),
+  notFound: () => ({ kind: "notFound" }),
+  offline: () => ({ kind: "offline" }),
+  emptyRepo: () => ({ kind: "emptyRepo" }),
+  storage: () => ({ kind: "storage" }),
+  noRepo: () => ({ kind: "noRepo" }),
+  truncatedTree: () => ({ kind: "truncatedTree" }),
+  vault: () => ({ kind: "vault" }),
+  state: () => ({ kind: "state" }),
+  corrupt: () => ({ kind: "corrupt" }),
+  busy: () => ({ kind: "busy" }),
+  planOutdated: () => ({ kind: "planOutdated" }),
+  permission: ({ accepted }) => ({ kind: "permission", accepted: cleanPermissions(accepted) }),
+  rateLimit: ({ retryAt }) => ({ kind: "rateLimit", retryAt: readDate(retryAt) }),
+  server: ({ status }) => (typeof status === "number" ? { kind: "server", status } : null),
+  unexpected: ({ status }) => ({
+    kind: "unexpected",
+    status: typeof status === "number" ? status : null,
+  }),
+};
 
 /** `null`: unbrauchbar. */
 export function readProblem(raw: unknown): Problem | null {
   const problem = record(raw);
   const kind = problem["kind"];
-  const plain = plainKinds.find((known) => known === kind);
-  if (plain) return { kind: plain };
-  if (kind === "permission") return { kind, accepted: cleanPermissions(problem["accepted"]) };
-  if (kind === "rateLimit") return { kind, retryAt: readDate(problem["retryAt"]) };
-  const status = problem["status"];
-  if (kind === "server" && typeof status === "number") return { kind, status };
-  if (kind === "unexpected") {
-    return { kind, status: typeof status === "number" ? status : null };
-  }
-  return null;
+  if (typeof kind !== "string" || !Object.prototype.hasOwnProperty.call(readers, kind)) return null;
+  return readers[kind as Kind](problem);
 }
+
+/** Für bereits geprüfte Angaben: macht aus der gespeicherten Form wieder ein `Problem`. */
+export const toProblem = (problem: StoredProblem): Problem =>
+  problem.kind === "rateLimit"
+    ? { kind: "rateLimit", retryAt: readDate(problem.retryAt) }
+    : problem;
 
 export function readDate(raw: unknown): Date | null {
   if (typeof raw !== "string") return null;
@@ -120,8 +143,6 @@ export function readDate(raw: unknown): Date | null {
 
 const toIso = (date: Date | null) =>
   date && !Number.isNaN(date.getTime()) ? date.toISOString() : null;
-
-const skipReasons: SkipReason[] = ["collision", "unsafe", "unreadable", "unindexed", "blocked"];
 
 /** Der Status gilt nur für sein Repo und seinen Branch. Unbrauchbare Angaben entfallen einzeln. */
 export function readStatus(
@@ -146,7 +167,7 @@ export function readStatus(
     ...(errorTime && errorProblem
       ? { lastError: { time: errorTime, problem: storeProblem(errorProblem) } }
       : {}),
-    openDeletions: strings(status["openDeletions"]),
+    pendingDeletions: strings(status["pendingDeletions"]),
     skipped: list(status["skipped"]).flatMap((item) => {
       const { path, reason } = record(item);
       const known = skipReasons.find((candidate) => candidate === reason);
@@ -189,12 +210,17 @@ export async function scanLocal(
   };
   /** Dateien, die zu einem Eintrag der Basis gehören. */
   const known = new Set<string>();
+  const { resolve } = folderResolver(vault);
 
   for (const [key, sha] of Object.entries(base)) {
     if (isHiddenPath(key)) continue;
     let path = local.get(key) ?? key;
     let content: Uint8Array | null;
     try {
+      if (!local.has(key)) {
+        path = await resolve(key);
+        path = local.get(pathKey(path)) ?? path;
+      }
       // Das Dateisystem zählt: Das Verzeichnis des Vaults kann unvollständig sein.
       content = await vault.read(path);
     } catch {
@@ -207,7 +233,7 @@ export async function scanLocal(
       continue;
     }
     // Auf manchen Geräten trifft auch eine andere Schreibweise dieselbe Datei.
-    if (!local.has(key)) path = folded.get(foldKey(key)) ?? path;
+    if (!local.has(pathKey(path))) path = folded.get(foldKey(key)) ?? path;
     known.add(path);
     if (gitBlobSha(content) !== sha) found.changed.push(path);
   }

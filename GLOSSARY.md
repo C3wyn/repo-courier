@@ -68,6 +68,10 @@ _Avoid_: Offene Löschung, Papierkorb
 
 ### Gerät
 
+**Statusansicht**:
+Die Anzeige, die den letzten Sync, den letzten Fehler, offene Punkte und alles nennt, was nicht hochgeladen wird.
+_Avoid_: Dashboard, Protokoll, Verlauf
+
 **Gerätename**:
 Der einstellbare Name, an dem Konfliktkopien und Commits dieses Geräts zu erkennen sind.
 _Avoid_: Benutzername, Hostname

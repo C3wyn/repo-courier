@@ -259,7 +259,7 @@ describe("Rückfrage bei Löschungen", () => {
     const no = answering(false);
     const first = await report(t, no);
     expect(first).toMatchObject({ trashed: [], downloaded: ["neu.md"] });
-    expect(first.openDeletions).toHaveLength(5);
+    expect(first.pendingDeletions).toHaveLength(5);
     expect(t.vault.trashed.size).toBe(0);
     expect(Object.keys(t.base()!)).toHaveLength(7);
 

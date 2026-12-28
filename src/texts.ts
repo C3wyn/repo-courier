@@ -1,6 +1,7 @@
 // Alle Oberflächentexte an einer Stelle, damit später weitere Sprachen möglich sind.
 
 import type { Permission, Problem } from "./core";
+import { two } from "./core/paths";
 
 export const texts = {
   tokenHelpIntro: "Repo Courier braucht einen Fine-grained Token von GitHub:",
@@ -96,7 +97,7 @@ export const texts = {
   deletionsDecline: "Nicht jetzt",
   groupDownloaded: "Geladen",
   groupTrashed: "In den Papierkorb verschoben",
-  groupOpenDeletions: "Löschungen, die noch warten",
+  groupPendingDeletions: "Löschungen, die noch warten",
   groupUpdated: "Aktualisiert",
   groupFailed: "Fehlgeschlagen",
   groupDeferred: "Verschoben, weil seit der Übersicht geändert",
@@ -130,7 +131,6 @@ export const texts = {
 };
 
 function dateTime(date: Date): string {
-  const two = (value: number) => String(value).padStart(2, "0");
   return `${two(date.getDate())}.${two(date.getMonth() + 1)}.${date.getFullYear()}, ${clockTime(date)} Uhr`;
 }
 
@@ -204,6 +204,5 @@ function describePermissions(accepted: Permission[][]): string {
 }
 
 function clockTime(date: Date): string {
-  const two = (value: number) => String(value).padStart(2, "0");
   return `${two(date.getHours())}:${two(date.getMinutes())}`;
 }

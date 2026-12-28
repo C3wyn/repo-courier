@@ -2,7 +2,7 @@
 
 Obsidian-Plugin, das einen Vault mit einem GitHub-Repository verbindet. Es läuft auch auf dem iPhone und braucht weder ein installiertes Git noch eine zweite App.
 
-> **Früher Teststand (0.1).** Das Plugin lädt bisher nur von GitHub in den Vault. Es schreibt nichts auf GitHub. Teste es mit einem neuen, leeren Vault und nicht mit deinen einzigen Notizen.
+> **Früher Teststand (0.2).** Das Plugin lädt bisher nur von GitHub in den Vault. Es schreibt nichts auf GitHub. Teste es mit einem neuen, leeren Vault und nicht mit deinen einzigen Notizen.
 
 ## Voraussetzungen
 

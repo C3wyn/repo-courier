@@ -1,3 +1,9 @@
+## Development
+
+Read `docs/agents/development.md` before planning, building, reviewing or releasing a change, and before briefing a subagent. It holds the skill for each step, the subagent brief, acceptance and the guardrails.
+
+A ticket is done only when the docs match it: new terms in `GLOSSARY.md`, hard-to-reverse decisions in `docs/adr/`, changed behaviour in `README.md`.
+
 ## Agent skills
 
 ### Issue tracker

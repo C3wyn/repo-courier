@@ -4,3 +4,5 @@ data.json
 *.log
 # Eigenes, unabhängiges Git-Repo mit Testdaten
 testrepo/
+# Interne Planung, bleibt lokal
+.scratch/

@@ -1,0 +1,30 @@
+.repo-courier-help {
+  color: var(--text-muted);
+  user-select: text;
+}
+
+.repo-courier-message {
+  padding: var(--size-4-2) 0;
+  user-select: text;
+}
+
+.repo-courier-error {
+  color: var(--text-error);
+}
+
+/* Auf dem iPhone stehen Eingabefeld und Knöpfe untereinander in voller Breite. */
+.is-phone .repo-courier-token {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--size-4-2);
+}
+
+.is-phone .repo-courier-token .setting-item-control {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.is-phone .repo-courier-token input,
+.is-phone .repo-courier-token button {
+  width: 100%;
+}

@@ -1,0 +1,9 @@
+{
+  "id": "repo-courier",
+  "name": "Repo Courier",
+  "version": "0.1.0",
+  "minAppVersion": "1.11.4",
+  "description": "Verbindet deinen Vault mit einem GitHub-Repository, ohne installiertes Git.",
+  "author": "C3wyn",
+  "isDesktopOnly": false
+}

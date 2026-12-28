@@ -11,10 +11,18 @@ export interface Repository {
   private: boolean;
 }
 
+export interface TreeEntry {
+  path: string;
+  mode: string;
+  /** "blob", "tree" oder "commit" (Submodul) */
+  type: string;
+  sha: string;
+}
+
 export type GitHub = ReturnType<typeof createGitHub>;
 
 export function createGitHub(http: HttpTransport, clock: Clock, token: string) {
-  async function get(url: string) {
+  async function get(url: string, extraHeaders: Record<string, string> = {}) {
     let response: HttpResponse;
     try {
       response = await http({
@@ -24,6 +32,7 @@ export function createGitHub(http: HttpTransport, clock: Clock, token: string) {
           Accept: "application/vnd.github+json",
           Authorization: `Bearer ${token}`,
           "X-GitHub-Api-Version": "2022-11-28",
+          ...extraHeaders,
         },
       });
     } catch {
@@ -57,7 +66,56 @@ export function createGitHub(http: HttpTransport, clock: Clock, token: string) {
   const repoPath = (fullName: string) =>
     `/repos/${fullName.split("/").map(encodeURIComponent).join("/")}`;
 
+  async function getObject(url: string, headers?: Record<string, string>) {
+    const { body, status } = await get(url, headers);
+    const unexpected = () => new ProblemError({ kind: "unexpected", status });
+    if (typeof body !== "object" || body === null) throw unexpected();
+    return { body: body as Record<string, unknown>, unexpected };
+  }
+
+  const objectSha = (value: unknown) => (value as { sha?: unknown } | null | undefined)?.sha;
+
   return {
+    /** Commit an der Spitze des Branches, an allen Caches vorbei. */
+    async head(fullName: string, branch: string): Promise<string> {
+      const ref = branch.split("/").map(encodeURIComponent).join("/");
+      const unique = `${clock.now().getTime()}-${Math.random().toString(36).slice(2)}`;
+      const { body, unexpected } = await getObject(
+        `${API}${repoPath(fullName)}/git/ref/heads/${ref}?nocache=${unique}`,
+        { "Cache-Control": "no-cache" },
+      );
+      const sha = objectSha(body["object"]);
+      if (typeof sha !== "string") throw unexpected();
+      return sha;
+    },
+    /** Alle Einträge im Stand eines Commits. Ein gekürzter Tree ist unbrauchbar. */
+    async tree(fullName: string, commit: string): Promise<TreeEntry[]> {
+      const base = `${API}${repoPath(fullName)}/git`;
+      const found = await getObject(`${base}/commits/${commit}`);
+      const sha = objectSha(found.body["tree"]);
+      if (typeof sha !== "string") throw found.unexpected();
+      const { body, unexpected } = await getObject(`${base}/trees/${sha}?recursive=1`);
+      if (body["truncated"] !== false) {
+        if (body["truncated"] === true) throw new ProblemError({ kind: "truncatedTree" });
+        throw unexpected();
+      }
+      if (!Array.isArray(body["tree"])) throw unexpected();
+      return (body["tree"] as Record<string, unknown>[]).map((entry) => ({
+        path: String(entry["path"]),
+        mode: String(entry["mode"]),
+        type: String(entry["type"]),
+        sha: String(entry["sha"]),
+      }));
+    },
+    async blob(fullName: string, sha: string): Promise<Uint8Array> {
+      const { body, unexpected } = await getObject(`${API}${repoPath(fullName)}/git/blobs/${sha}`);
+      const { content, encoding } = body;
+      if (encoding !== "base64" || typeof content !== "string") throw unexpected();
+      const binary = atob(content.replace(/\s/g, ""));
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      return bytes;
+    },
     async login(): Promise<string> {
       const { body } = await get(`${API}/user`);
       return String((body as { login?: unknown }).login);
@@ -100,6 +158,8 @@ function classify(
 ): Problem {
   if (status === 401) return { kind: "auth" };
   if (status === 404) return { kind: "notFound" };
+  // „Git Repository is empty.“
+  if (status === 409) return { kind: "emptyRepo" };
   if (status >= 500) return { kind: "server", status };
 
   // GitHub meldet Rate-Limits mit 429 oder mit 403, je nach Art an anderen Merkmalen.

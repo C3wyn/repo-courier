@@ -1,5 +1,4 @@
-// Nachgebildetes GitHub auf HTTP-Ebene. Spätere Tickets ergänzen weitere Routen
-// (Commits, Trees, Blobs) in `route`.
+// Nachgebildetes GitHub auf HTTP-Ebene. Spätere Tickets ergänzen weitere Routen in `route`.
 import type { HttpRequest, HttpResponse, HttpTransport } from "../src/core";
 
 export const API = "https://api.github.com";
@@ -11,6 +10,16 @@ export interface FakeRepo {
   branches: string[];
   private: boolean;
 }
+
+export interface FakeEntry {
+  path: string;
+  mode: string;
+  type: "blob" | "tree" | "commit";
+  sha: string;
+}
+
+/** Text, Bytes oder ein besonderer Eintrag: symbolischer Link oder Submodul. */
+export type FakeFile = string | Uint8Array | { symlink: string } | { submodule: string };
 
 export interface FakeToken {
   login: string;
@@ -27,6 +36,50 @@ export class FakeGitHub {
   private readonly tokens = new Map<string, FakeToken>();
   private readonly repos = new Map<string, FakeRepo>();
   private forced: HttpResponse | null = null;
+  private readonly heads = new Map<string, string>();
+  private readonly commits = new Map<string, string>();
+  private readonly trees = new Map<string, FakeEntry[]>();
+  private readonly blobs = new Map<string, Uint8Array>();
+  private counter = 0;
+  /** GitHub kürzt die Dateiliste sehr großer Repos. */
+  truncated = false;
+  /** Verfälscht den Inhalt eines Blobs bei der Auslieferung. */
+  corrupt = new Set<string>();
+  /** Diese Blobs beantwortet GitHub mit einem Serverfehler. */
+  broken = new Set<string>();
+
+  /** Neuer Commit, dessen Stand genau aus `files` besteht. Liefert den Commit-SHA. */
+  async commit(fullName: string, files: Record<string, FakeFile>, branch = "main"): Promise<string> {
+    const entries: FakeEntry[] = [];
+    const folders = new Set<string>();
+    for (const [path, file] of Object.entries(files)) {
+      const parts = path.split("/");
+      for (let i = 1; i < parts.length; i++) folders.add(parts.slice(0, i).join("/"));
+      if (typeof file === "object" && "submodule" in file) {
+        entries.push({ path, mode: "160000", type: "commit", sha: file.submodule });
+        continue;
+      }
+      const link = typeof file === "object" && "symlink" in file;
+      const content = link ? file.symlink : (file as string | Uint8Array);
+      const bytes = typeof content === "string" ? new TextEncoder().encode(content) : content;
+      const sha = await blobSha(bytes);
+      this.blobs.set(sha, bytes);
+      entries.push({ path, mode: link ? "120000" : "100644", type: "blob", sha });
+    }
+    for (const path of folders) {
+      entries.push({ path, mode: "040000", type: "tree", sha: this.nextSha() });
+    }
+    const tree = this.nextSha();
+    const commit = this.nextSha();
+    this.trees.set(tree, entries);
+    this.commits.set(commit, tree);
+    this.heads.set(`${fullName}:${branch}`, commit);
+    return commit;
+  }
+
+  private nextSha(): string {
+    return (++this.counter).toString(16).padStart(40, "0");
+  }
 
   addToken(token: string, options: Partial<FakeToken> = {}): void {
     this.tokens.set(token, { login: "c3wyn", contents: "write", repos: [], ...options });
@@ -71,7 +124,7 @@ export class FakeGitHub {
       return this.page(url, visible.map(repoJson));
     }
 
-    const match = /^\/repos\/([^/]+\/[^/]+)(\/branches)?$/.exec(url.pathname);
+    const match = /^\/repos\/([^/]+\/[^/]+)(\/branches|\/git\/.+)?$/.exec(url.pathname);
     const repo = match && this.repos.get(match[1]!);
     if (!match || !repo || !token.repos.includes(repo.fullName)) {
       return json(404, { message: "Not Found" });
@@ -84,7 +137,43 @@ export class FakeGitHub {
         { "x-accepted-github-permissions": "contents=read" },
       );
     }
-    return this.page(url, repo.branches.map((name) => ({ name })));
+    if (match[2] === "/branches") {
+      return this.page(url, repo.branches.map((name) => ({ name })));
+    }
+    return this.gitData(url, repo, match[2].slice("/git/".length));
+  }
+
+  private gitData(url: URL, repo: FakeRepo, path: string): HttpResponse {
+    const [kind, ...rest] = path.split("/");
+    const id = rest.join("/");
+    const missing = json(404, { message: "Not Found" });
+    if (kind === "ref") {
+      if (repo.branches.length === 0) return json(409, { message: "Git Repository is empty." });
+      const branch = decodeURIComponent(id.replace(/^heads\//, ""));
+      const sha = this.heads.get(`${repo.fullName}:${branch}`);
+      return sha ? json(200, { object: { sha, type: "commit" } }) : missing;
+    }
+    if (kind === "commits") {
+      const tree = this.commits.get(id);
+      return tree ? json(200, { sha: id, tree: { sha: tree } }) : missing;
+    }
+    if (kind === "trees") {
+      const entries = this.trees.get(id);
+      if (!entries || url.searchParams.get("recursive") !== "1") return missing;
+      return json(200, { sha: id, tree: entries, truncated: this.truncated });
+    }
+    if (kind === "blobs") {
+      if (this.broken.has(id)) return json(502, {});
+      const bytes = this.blobs.get(id);
+      if (!bytes) return missing;
+      const sent = this.corrupt.has(id) ? bytes.slice(1) : bytes;
+      let binary = "";
+      for (const byte of sent) binary += String.fromCharCode(byte);
+      // Wie GitHub mit Zeilenumbrüchen.
+      const content = btoa(binary).replace(/.{60}/g, "$&\n");
+      return json(200, { sha: id, encoding: "base64", content });
+    }
+    return missing;
   }
 
   private page(url: URL, items: unknown[]): HttpResponse {
@@ -98,6 +187,13 @@ export class FakeGitHub {
     }
     return json(200, items.slice((page - 1) * size, page * size), headers);
   }
+}
+
+export async function blobSha(content: Uint8Array): Promise<string> {
+  const header = new TextEncoder().encode(`blob ${content.length}\0`);
+  const bytes = new Uint8Array([...header, ...content]);
+  const digest = await crypto.subtle.digest("SHA-1", bytes);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 function repoJson(repo: FakeRepo) {

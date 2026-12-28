@@ -32,6 +32,34 @@ export interface PluginData {
   /** "besitzer/name" */
   repo: string | null;
   branch: string | null;
+  /** `null`: der Vorschlag der Plattform gilt. */
+  deviceName: string | null;
+  base: SyncBase | null;
+}
+
+/** Letzter gemeinsamer Stand von Gerät und GitHub. */
+export interface SyncBase {
+  repo: string;
+  branch: string;
+  /** Pfad in NFC → Git-Blob-SHA. */
+  files: Record<string, string>;
+}
+
+/**
+ * Zugriff auf die Dateien des Vaults. Pfade sind relativ zum Vault, getrennt mit „/“.
+ * Inhalte werden nur als Bytes gelesen und geschrieben.
+ */
+export interface VaultAccess {
+  /** Die dem Vault bekannten Dateien. Die Liste kann unvollständig sein. */
+  list(): Promise<string[]>;
+  /** Dateinamen eines Ordners laut Dateisystem, `""` ist der Vault selbst. */
+  listFolder(folder: string): Promise<string[]>;
+  /** Inhalt laut Dateisystem, `null`, wenn dort nichts liegt. */
+  read(path: string): Promise<Uint8Array | null>;
+  /** Legt eine neue Datei samt fehlender Ordner an. Scheitert, wenn es sie schon gibt. */
+  create(path: string, content: Uint8Array): Promise<void>;
+  /** Ersetzt den Inhalt einer vorhandenen Datei. */
+  overwrite(path: string, content: Uint8Array): Promise<void>;
 }
 
 export interface Clock {

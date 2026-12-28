@@ -33,6 +33,48 @@ export const texts = {
   branchName: "Branch",
   branchDesc: "Der Standard-Branch ist vorbelegt.",
   loading: "Lade …",
+
+  deviceName: "Gerätename",
+  deviceDesc: "Steht im Namen von Konfliktkopien.",
+  deviceFallback: "Gerät",
+
+  syncName: "Synchronisieren",
+  syncDesc: "Zeigt zuerst eine Übersicht. Ohne deine Bestätigung ändert sich nichts.",
+  syncButton: "Übersicht anzeigen",
+
+  planTitle: "Übersicht",
+  planLoading: "Vergleiche mit GitHub …",
+  planSource: (repo: string, branch: string, commit: string) =>
+    `${repo}, Branch ${branch}, Stand ${commit}`,
+  planNothing: "Es gibt nichts zu laden.",
+  planUnchanged: (count: number) => `Unverändert: ${count}`,
+  planConfirm: "Ausführen",
+  cancel: "Abbrechen",
+  close: "Schließen",
+  groupConflicts: "Konflikte: GitHub behält den Namen, deine Fassung wird kopiert",
+  conflictLine: (path: string, copy: string) => `${path} → Kopie: ${copy}`,
+  groupDownload: "Neu laden",
+  groupUpdate: "Aktualisieren",
+  groupMatching: "Schon gleich, wird nicht geladen",
+  groupKeptLocal: "Lokal geändert, bleibt auf dem Gerät",
+  groupLocalOnly: "Nur auf diesem Gerät, bleibt unverändert",
+  groupSkipped: "Übersprungen",
+  skipReasons: {
+    collision: "unterscheidet sich auf GitHub nur in der Schreibweise von einem anderen Pfad",
+    unsafe: "unzulässiger Pfad",
+    unreadable: "die lokale Datei lässt sich nicht lesen",
+  },
+
+  syncRunning: "Synchronisiere …",
+  syncProgress: (done: number, total: number) => `Synchronisiere … ${done + 1} von ${total}`,
+  syncDone: "Ergebnis",
+  summary: (downloaded: number, updated: number, conflicts: number, open: number, aborted: boolean) =>
+    `${aborted ? "Sync abgebrochen" : "Sync beendet"}: ${downloaded} geladen, ${updated} aktualisiert, ` +
+    `${conflicts} Konflikte, ${open} offen.`,
+  groupDownloaded: "Geladen",
+  groupUpdated: "Aktualisiert",
+  groupFailed: "Fehlgeschlagen",
+  groupDeferred: "Verschoben, weil seit der Übersicht geändert",
 };
 
 export function problemMessage(problem: Problem): string {
@@ -59,6 +101,20 @@ export function problemMessage(problem: Problem): string {
       return "Dieses Repo hat noch keinen Commit. Lege auf GitHub eine erste Datei an, etwa eine README, und wähle es dann erneut.";
     case "storage":
       return "Der Token konnte nicht gespeichert werden. Starte Obsidian neu und versuche es erneut.";
+    case "noRepo":
+      return "Wähle zuerst ein Repository und einen Branch.";
+    case "truncatedTree":
+      return "Dieses Repo ist zu groß: GitHub liefert die Dateiliste nur gekürzt. Es wurde nichts geändert.";
+    case "vault":
+      return "Zugriff auf eine Datei im Vault ist gescheitert. Prüfe den Dateinamen und den freien Speicher.";
+    case "state":
+      return "Der Sync-Stand konnte nicht gespeichert werden. Starte den Sync erneut.";
+    case "corrupt":
+      return "Der geladene Inhalt ist beschädigt und wurde nicht gespeichert. Versuche es erneut.";
+    case "busy":
+      return "Es läuft bereits ein Sync.";
+    case "planOutdated":
+      return "Repository oder Branch wurden geändert. Öffne die Übersicht erneut.";
     case "unexpected":
       return problem.status === null
         ? "Unerwarteter Fehler. Versuche es erneut."

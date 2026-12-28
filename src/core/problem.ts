@@ -16,6 +16,17 @@ export type Problem =
   | { kind: "server"; status: number }
   | { kind: "emptyRepo" }
   | { kind: "storage" }
+  | { kind: "noRepo" }
+  | { kind: "truncatedTree" }
+  /** Ein Lese- oder Schreibzugriff auf den Vault ist gescheitert. */
+  | { kind: "vault" }
+  /** Die Plugin-Daten ließen sich nicht speichern. */
+  | { kind: "state" }
+  /** Ein geladener Inhalt passt nicht zu seinem SHA. */
+  | { kind: "corrupt" }
+  | { kind: "busy" }
+  /** Repo oder Branch wurden seit der Übersicht gewechselt. */
+  | { kind: "planOutdated" }
   | { kind: "unexpected"; status: number | null };
 
 export type Result<T> = { ok: true; value: T } | { ok: false; problem: Problem };

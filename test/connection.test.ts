@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRepoCourier, type HttpTransport } from "../src/core";
 import { problemMessage } from "../src/texts";
 import { FakeGitHub } from "./fake-github";
+import { MemoryVault } from "./memory-vault";
 
 const TOKEN = "github_pat_11SECRETSECRETSECRET_geheim";
 const NEW_TOKEN = "github_pat_22NEWNEWNEWNEW_auchgeheim";
@@ -23,6 +24,7 @@ function setup(transport?: HttpTransport) {
         save: async (data) => void (saved.data = structuredClone(data)),
       },
       clock: { now: () => new Date("2026-12-28T12:00:00Z") },
+      vault: new MemoryVault(),
     });
   return { github, secrets, saved, open, courier: open() };
 }
@@ -39,7 +41,7 @@ afterEach(() => vi.restoreAllMocks());
 describe("Token speichern und prüfen", () => {
   it("startet ohne Token und ohne Auswahl", async () => {
     const { courier, github } = setup();
-    expect(await courier.state()).toEqual({ hasToken: false, repo: null, branch: null });
+    expect(await courier.state()).toMatchObject({ hasToken: false, repo: null, branch: null });
     expect(await courier.checkToken()).toEqual({ ok: false, problem: { kind: "noToken" } });
     expect(github.requests).toHaveLength(0);
   });
@@ -101,7 +103,7 @@ describe("Token speichern und prüfen", () => {
     await courier.saveToken(NEW_TOKEN);
 
     expect([...secrets]).toEqual([[id, NEW_TOKEN]]);
-    expect(await courier.state()).toEqual({ hasToken: true, repo: "c3wyn/wiki", branch: "entwurf" });
+    expect(await courier.state()).toMatchObject({ hasToken: true, repo: "c3wyn/wiki", branch: "entwurf" });
   });
 
   it("meldet beim Prüfen, wenn der Token das gewählte Repo nicht mehr lesen darf", async () => {
@@ -182,7 +184,7 @@ describe("Repo und Branch wählen", () => {
   it("kommt mit unlesbaren Plugin-Daten zurecht", async () => {
     const { courier, saved } = setup();
     saved.data = { secretId: "NICHT GÜLTIG", repo: 5 };
-    expect(await courier.state()).toEqual({ hasToken: false, repo: null, branch: null });
+    expect(await courier.state()).toMatchObject({ hasToken: false, repo: null, branch: null });
   });
 });
 
@@ -322,6 +324,7 @@ describe("Der Token bleibt geheim", () => {
       },
       store: { load: async () => null, save: async () => {} },
       clock: { now: () => new Date() },
+      vault: new MemoryVault(),
     });
     expect(await courier.saveToken(TOKEN)).toEqual({
       stored: false,

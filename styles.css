@@ -28,3 +28,34 @@
 .is-phone .repo-courier-token button {
   width: 100%;
 }
+
+.repo-courier-sync {
+  user-select: text;
+}
+
+.repo-courier-group summary {
+  padding: var(--size-4-2) 0;
+  cursor: pointer;
+}
+
+.repo-courier-group li {
+  overflow-wrap: anywhere;
+}
+
+/* Die Knöpfe bleiben beim Scrollen langer Listen erreichbar. */
+.repo-courier-buttons {
+  position: sticky;
+  bottom: 0;
+  background: var(--modal-background, var(--background-primary));
+}
+
+.is-phone .repo-courier-buttons .setting-item-control {
+  flex-direction: column-reverse;
+  align-items: stretch;
+  width: 100%;
+}
+
+.is-phone .repo-courier-buttons button {
+  width: 100%;
+  min-height: 44px;
+}

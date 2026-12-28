@@ -3,3 +3,5 @@ export type { ConnectionState, Dependencies, RepoCourier, SaveTokenResult, Token
 export type { Repository } from "./github";
 export type * from "./ports";
 export type { Permission, Problem, Result } from "./problem";
+export type { Conflict, SkipReason, SyncPlan, SyncReport } from "./sync";
+export { gitBlobSha } from "./sha1";

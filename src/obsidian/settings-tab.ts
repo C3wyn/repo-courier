@@ -1,6 +1,7 @@
 import { type App, type Plugin, PluginSettingTab, Setting } from "obsidian";
 import type { ConnectionState, RepoCourier, Repository } from "../core";
 import { problemMessage, texts } from "../texts";
+import { SyncModal } from "./sync-modal";
 
 interface Message {
   text: string;
@@ -8,7 +9,12 @@ interface Message {
 }
 
 export class RepoCourierSettingTab extends PluginSettingTab {
-  private connection: ConnectionState = { hasToken: false, repo: null, branch: null };
+  private connection: ConnectionState = {
+    hasToken: false,
+    repo: null,
+    branch: null,
+    deviceName: "",
+  };
   private repositories: Repository[] | null = null;
   private branches: string[] | null = null;
   private message: Message | null = null;
@@ -130,6 +136,37 @@ export class RepoCourierSettingTab extends PluginSettingTab {
       this.renderRepository(containerEl);
       this.renderBranch(containerEl);
     }
+    this.renderDeviceName(containerEl);
+    if (this.connection.hasToken && this.connection.repo) this.renderSync(containerEl);
+  }
+
+  private renderDeviceName(parent: HTMLElement): void {
+    new Setting(parent)
+      .setName(texts.deviceName)
+      .setDesc(texts.deviceDesc)
+      .addText((text) =>
+        text
+          .setValue(this.connection.deviceName)
+          .setDisabled(this.busy)
+          .onChange(async (value) => {
+            const result = await this.courier.setDeviceName(value);
+            if (!result.ok) this.showError(problemMessage(result.problem));
+            this.connection = await this.courier.state();
+          }),
+      );
+  }
+
+  private renderSync(parent: HTMLElement): void {
+    new Setting(parent)
+      .setName(texts.syncName)
+      .setDesc(texts.syncDesc)
+      .addButton((button) =>
+        button
+          .setButtonText(texts.syncButton)
+          .setCta()
+          .setDisabled(this.busy)
+          .onClick(() => new SyncModal(this.app, this.courier).open()),
+      );
   }
 
   private renderTokenHelp(parent: HTMLElement): void {

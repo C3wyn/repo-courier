@@ -1,6 +1,7 @@
 // Liest die gespeicherten Plugin-Daten und verwirft alles Unbrauchbare.
 
 import type { PluginData, SyncBase } from "./ports";
+import { readDate, readStatus, record } from "./status";
 
 export function readData(raw: unknown): PluginData {
   const data = record(raw);
@@ -14,6 +15,9 @@ export function readData(raw: unknown): PluginData {
     branch,
     deviceName: text(data["deviceName"], /./),
     base: readBase(data["base"], repo, branch),
+    status: readStatus(data["status"], repo, branch),
+    tokenExpires: readDate(data["tokenExpires"])?.toISOString() ?? null,
+    tokenWarned: text(data["tokenWarned"], /^\d{4}-\d{2}-\d{2}$/),
   };
 }
 
@@ -39,8 +43,4 @@ function readBase(raw: unknown, repo: string | null, branch: string | null): Syn
       ? { declined: declined as string[] }
       : {}),
   };
-}
-
-function record(value: unknown): Record<string, unknown> {
-  return (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
 }

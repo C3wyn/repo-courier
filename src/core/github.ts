@@ -21,7 +21,13 @@ export interface TreeEntry {
 
 export type GitHub = ReturnType<typeof createGitHub>;
 
-export function createGitHub(http: HttpTransport, clock: Clock, token: string) {
+export function createGitHub(
+  http: HttpTransport,
+  clock: Clock,
+  token: string,
+  /** Erhält das Ablaufdatum des Tokens, sooft GitHub es mitschickt. */
+  onExpiry: (expires: Date) => Promise<void> = async () => {},
+) {
   async function get(url: string, extraHeaders: Record<string, string> = {}) {
     let response: HttpResponse;
     try {
@@ -39,6 +45,8 @@ export function createGitHub(http: HttpTransport, clock: Clock, token: string) {
       throw new ProblemError({ kind: "offline" });
     }
     const headers = lowerCaseKeys(response.headers);
+    const expires = parseExpiration(headers["github-authentication-token-expiration"]);
+    if (expires) await onExpiry(expires);
     if (response.status >= 400) {
       throw new ProblemError(classify(response.status, headers, response.text, clock));
     }
@@ -134,6 +142,25 @@ export function createGitHub(http: HttpTransport, clock: Clock, token: string) {
       return items.map((item) => String(item["name"]));
     },
   };
+}
+
+/**
+ * „2027-01-27 09:15:00 UTC“ oder mit Versatz wie „+0100“. Von Hand zerlegt, weil Safari
+ * solche Texte nicht mit `new Date` liest. `null`: unlesbar.
+ */
+function parseExpiration(value: string | undefined): Date | null {
+  const match =
+    /^(\d{4})-(\d\d)-(\d\d)[ T](\d\d):(\d\d):(\d\d) ?(?:UTC|GMT|Z|([+-])(\d\d):?(\d\d))$/.exec(
+      value?.trim() ?? "",
+    );
+  if (!match) return null;
+  const [, year, month, day, hour, minute, second, sign, offsetHours, offsetMinutes] = match;
+  const local = Date.UTC(+year!, +month! - 1, +day!, +hour!, +minute!, +second!);
+  // Überläufe wie der 30. Februar ergeben ein anderes Datum.
+  const read = new Date(local).toISOString().slice(0, 19);
+  if (read !== `${year}-${month}-${day}T${hour}:${minute}:${second}`) return null;
+  const offset = sign ? (+offsetHours! * 60 + +offsetMinutes!) * (sign === "-" ? -1 : 1) : 0;
+  return new Date(local - offset * 60_000);
 }
 
 function toRepository(item: Record<string, unknown>): Repository {

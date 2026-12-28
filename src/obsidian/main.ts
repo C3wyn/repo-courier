@@ -3,6 +3,7 @@ import { createRepoCourier, type HttpTransport } from "../core";
 import { texts } from "../texts";
 import { createSyncTrigger } from "../trigger";
 import { RepoCourierSettingTab } from "./settings-tab";
+import { StatusModal } from "./status-modal";
 import { SyncModal } from "./sync-modal";
 import { createDeletionPrompt, showMessage } from "./ui";
 import { createVaultAccess } from "./vault-access";
@@ -25,14 +26,17 @@ export default class RepoCourierPlugin extends Plugin {
     });
     const confirmDeletions = createDeletionPrompt(this.app, this);
     const openOverview = () => new SyncModal(this.app, courier, confirmDeletions).open();
-    this.addSettingTab(new RepoCourierSettingTab(this.app, this, courier, openOverview));
-
     const trigger = createSyncTrigger(
       courier,
       { openOverview, confirmDeletions, showMessage },
       clock,
     );
     this.register(() => trigger.stop());
+    const openStatus = () => new StatusModal(this.app, courier, () => trigger.manual()).open();
+    this.addSettingTab(
+      new RepoCourierSettingTab(this.app, this, courier, openOverview, openStatus),
+    );
+    this.addCommand({ id: "status", name: texts.commandStatus, callback: openStatus });
     this.addRibbonIcon("refresh-cw", texts.commandSync, () => void trigger.manual());
     this.addCommand({
       id: "sync",

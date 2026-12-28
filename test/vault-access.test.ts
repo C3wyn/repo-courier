@@ -67,3 +67,41 @@ describe("Papierkorb in Obsidian", () => {
     expect(t.state.trashed).toEqual([]);
   });
 });
+
+describe("Ordner in Obsidian", () => {
+  function setup(entries: Record<string, "file" | "folder">) {
+    const app = {
+      workspace: {},
+      vault: {
+        adapter: {
+          exists: async (path: string) => path in entries,
+          stat: async (path: string) => (path in entries ? { type: entries[path] } : null),
+          list: async (folder: string) => ({
+            files: [],
+            folders: Object.keys(entries).filter(
+              (path) =>
+                entries[path] === "folder" &&
+                (folder === "/" ? !path.includes("/") : path.startsWith(`${folder}/`)),
+            ),
+          }),
+        },
+        createFolder: async (path: string) => void (entries[path] = "folder"),
+      },
+    };
+    return createVaultAccess(app as unknown as App);
+  }
+
+  it("legt fehlende Eltern mit an und nennt nur die Namen der Unterordner", async () => {
+    const entries: Record<string, "file" | "folder"> = {};
+    const vault = setup(entries);
+    await vault.createFolder("a/b");
+    expect(entries).toEqual({ a: "folder", "a/b": "folder" });
+    expect(await vault.listSubfolders("a")).toEqual(["b"]);
+    expect(await vault.listSubfolders("")).toEqual(["a"]);
+    expect(await vault.listSubfolders("fehlt")).toEqual([]);
+  });
+
+  it("scheitert, wenn dort eine Datei liegt", async () => {
+    await expect(setup({ a: "file" }).createFolder("a")).rejects.toThrow();
+  });
+});

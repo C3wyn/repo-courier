@@ -22,18 +22,18 @@ export interface TriggerUi {
 export interface SyncTrigger {
   /** Start oder Rückkehr in die App. */
   automatic(): Promise<void>;
-  /** Ribbon-Knopf oder Befehl. */
+  /** Ribbon-Knopf oder Befehl. Erfüllt, wenn auch vorgemerkte Syncs fertig sind. */
   manual(): Promise<void>;
   /** Danach startet nichts mehr. */
   stop(): void;
 }
 
 export function createSyncTrigger(
-  courier: Pick<RepoCourier, "sync" | "whenIdle">,
+  courier: Pick<RepoCourier, "sync" | "whenIdle" | "tokenWarning">,
   ui: TriggerUi,
   clock: Clock,
 ): SyncTrigger {
-  let running = false;
+  let current: Promise<void> | null = null;
   /** Höchstens ein vorgemerkter Sync; `true`: von Hand verlangt. */
   let queued: boolean | null = null;
   let stopped = false;
@@ -54,25 +54,30 @@ export function createSyncTrigger(
       manual,
       confirmDeletions: async (paths) => (stopped ? null : ui.confirmDeletions(paths)),
     });
+    // Offline bleibt ein automatischer Sync stumm, er steht nur im Status.
+    let offline = false;
     if (!result.ok) {
-      if (manual || result.problem.kind !== "offline") show(problemMessage(result.problem), true);
+      offline = result.problem.kind === "offline";
+      if (manual || !offline) show(problemMessage(result.problem), true);
     } else if (result.value.status === "needsOverview") {
       if (manual && !stopped) ui.openOverview();
-    } else if (result.value.status === "synced") {
-      const message = reportMessage(result.value.report, manual);
+    } else {
+      const outcome = result.value;
+      let message = null;
+      if (outcome.status === "synced") {
+        offline = outcome.report.aborted?.kind === "offline";
+        message = reportMessage(outcome.report, manual, !manual && outcome.skippedKnown);
+      }
       if (message) show(message.text, message.sticky);
+      // Ohne Rückmeldung wirkte der Knopf, als täte er nichts.
+      else if (manual) show(texts.upToDate, false);
     }
+    if (stopped || (offline && !manual)) return;
+    const expires = await courier.tokenWarning().catch(() => null);
+    if (expires) show(texts.tokenExpiring(expires), true);
   }
 
-  async function request(manual: boolean): Promise<void> {
-    if (stopped) return;
-    if (!manual && clock.now().getTime() - lastStart < SAME_OCCASION_MS) return;
-    if (running) {
-      queued = manual || queued === true;
-      return;
-    }
-    running = true;
-    lastStart = clock.now().getTime();
+  async function drain(manual: boolean): Promise<void> {
     try {
       let next: boolean | null = manual;
       while (next !== null && !stopped) {
@@ -81,9 +86,20 @@ export function createSyncTrigger(
         next = queued;
       }
     } finally {
-      running = false;
+      current = null;
       queued = null;
     }
+  }
+
+  function request(manual: boolean): Promise<void> {
+    if (stopped) return Promise.resolve();
+    if (!manual && clock.now().getTime() - lastStart < SAME_OCCASION_MS) return Promise.resolve();
+    if (current) {
+      queued = manual || queued === true;
+      return current;
+    }
+    lastStart = clock.now().getTime();
+    return (current = drain(manual));
   }
 
   return {
@@ -97,6 +113,8 @@ export function createSyncTrigger(
 export function reportMessage(
   report: SyncReport,
   manual: boolean,
+  /** Übersprungene Dateien wurden schon gemeldet und zählen nur noch mit. */
+  quietSkipped = false,
 ): { text: string; sticky: boolean } | null {
   // Ohne Verbindung meldet sich nur ein von Hand gestarteter Sync.
   const aborted = !manual && report.aborted?.kind === "offline" ? null : report.aborted;
@@ -104,13 +122,19 @@ export function reportMessage(
     ...(aborted ? [problemMessage(aborted)] : []),
     ...(report.remoteEmpty ? [texts.planRemoteEmpty] : []),
     ...report.failed.map(({ path, problem }) => `${path}: ${problemMessage(problem)}`),
-    ...report.skipped.map(({ path, reason }) => `${path}: ${texts.skipReasons[reason]}`),
+    ...(quietSkipped ? [] : report.skipped).map(
+      ({ path, reason }) => `${path}: ${texts.skipReasons[reason]}`,
+    ),
     ...report.deferred.map(texts.deferredLine),
     ...report.conflicts.map(({ path, copy }) => texts.conflictLine(path, copy)),
   ];
   const { downloaded, updated, trashed, released, conflicts } = report;
-  const changed = [downloaded, updated, trashed, released].some((list) => list.length > 0);
-  if (!changed && errors.length === 0) return null;
+  const changed = [downloaded, updated, trashed, released, report.createdFolders].some(
+    (list) => list.length > 0,
+  );
+  // Wartende Löschungen nennt nur ein von Hand gestarteter Sync.
+  const waiting = manual && report.openDeletions.length > 0;
+  if (!changed && errors.length === 0 && !waiting) return null;
 
   const summary = texts.summary(
     {
@@ -121,6 +145,7 @@ export function reportMessage(
       conflicts: conflicts.length,
       open: report.failed.length + report.deferred.length + report.skipped.length,
       waiting: report.openDeletions.length,
+      folders: report.createdFolders.length,
     },
     aborted !== null,
   );

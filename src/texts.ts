@@ -50,6 +50,8 @@ export const texts = {
   planNothing: "Es gibt nichts zu tun.",
   planRemoteEmpty: "GitHub nennt keine einzige Datei. Deshalb wird nichts gelöscht.",
   planUnchanged: (count: number) => `Unverändert: ${count}`,
+  planFolders: (count: number) => `Neue Ordner: ${count}`,
+  groupFolders: "Angelegte Ordner",
   planConfirm: "Ausführen",
   cancel: "Abbrechen",
   close: "Schließen",
@@ -68,16 +70,18 @@ export const texts = {
     unsafe: "unzulässiger Pfad",
     unreadable: "die lokale Datei lässt sich nicht lesen",
     unindexed: "auf GitHub gelöscht, aber Obsidian kennt die Datei nicht; bitte selbst prüfen",
+    blocked: "hier liegt eine Datei, der Ordner kann nicht angelegt werden",
   },
 
   syncRunning: "Synchronisiere …",
   syncProgress: (done: number, total: number) => `Synchronisiere … ${done + 1} von ${total}`,
   syncDone: "Ergebnis",
   summary: (counts: SummaryCounts, aborted: boolean) => {
-    const { downloaded, updated, trashed, released, conflicts, open, waiting } = counts;
+    const { downloaded, updated, trashed, released, conflicts, open, waiting, folders } = counts;
     const parts = [`${downloaded} geladen`, `${updated} aktualisiert`];
     if (trashed > 0) parts.push(`${trashed} in den Papierkorb`);
     if (released > 0) parts.push(`${released} nur noch hier`);
+    if (folders > 0) parts.push(`${folders} Ordner angelegt`);
     parts.push(`${conflicts} Konflikte`, `${open} offen`);
     if (waiting > 0) parts.push(`${waiting} Löschungen warten`);
     return `${aborted ? "Sync abgebrochen" : "Sync beendet"}: ${parts.join(", ")}.`;
@@ -96,7 +100,39 @@ export const texts = {
   groupUpdated: "Aktualisiert",
   groupFailed: "Fehlgeschlagen",
   groupDeferred: "Verschoben, weil seit der Übersicht geändert",
+
+  upToDate: "Alles aktuell.",
+  tokenExpiring: (expires: Date) =>
+    `Der GitHub-Token läuft am ${dateTime(expires)} ab. Lege einen neuen an und füge ihn in den Einstellungen ein.`,
+
+  statusName: "Status",
+  statusDesc: "Letzter Sync, Fehler, Konfliktkopien und was nicht hochgeladen wird.",
+  statusButton: "Status anzeigen",
+  commandStatus: "Status anzeigen",
+  statusTitle: "Status",
+  statusLoading: "Prüfe den Vault …",
+  statusFailed: "Der Status konnte nicht ermittelt werden.",
+  statusSource: (repo: string | null, branch: string | null) =>
+    repo && branch ? `${repo}, Branch ${branch}` : "Noch kein Repository gewählt.",
+  statusUnconfirmed: "Noch nicht abgeglichen: Die erste Übersicht fehlt.",
+  statusLastSync: (time: Date | null) =>
+    `Letzter erfolgreicher Sync: ${time ? dateTime(time) : "noch keiner"}`,
+  statusLastError: (time: Date, message: string) =>
+    `Letzter Fehler (${dateTime(time)}): ${message}`,
+  statusNoError: "Letzter Fehler: keiner",
+  statusToken: (expires: Date) => `Token gültig bis ${dateTime(expires)}`,
+  statusClean: "Keine offenen Punkte und keine lokalen Änderungen.",
+  statusGroupCopies: "Konfliktkopien",
+  statusGroupDeferred: "Verschoben, weil gerade geändert",
+  statusGroupChanged: "Lokal geändert, wird nicht hochgeladen",
+  statusGroupLocalOnly: "Nur auf diesem Gerät, wird nicht hochgeladen",
+  statusGroupDeleted: "Lokal gelöscht, kommt beim nächsten Sync zurück",
 };
+
+function dateTime(date: Date): string {
+  const two = (value: number) => String(value).padStart(2, "0");
+  return `${two(date.getDate())}.${two(date.getMonth() + 1)}.${date.getFullYear()}, ${clockTime(date)} Uhr`;
+}
 
 interface SummaryCounts {
   downloaded: number;
@@ -106,6 +142,7 @@ interface SummaryCounts {
   conflicts: number;
   open: number;
   waiting: number;
+  folders: number;
 }
 
 export function problemMessage(problem: Problem): string {

@@ -3,20 +3,42 @@
 import { readData } from "./data";
 import { createGitHub, type GitHub, type Repository } from "./github";
 import { cleanDeviceName } from "./paths";
-import type { Clock, DataStore, HttpTransport, PluginData, SecretStore, VaultAccess } from "./ports";
-import { attempt, ProblemError, type Result } from "./problem";
+import type {
+  Clock,
+  DataStore,
+  HttpTransport,
+  PluginData,
+  SecretStore,
+  StoredStatus,
+  VaultAccess,
+} from "./ports";
+import { attempt, type Problem, ProblemError, type Result } from "./problem";
 import {
   type BaseChange,
   type ConfirmDeletions,
   createPlan,
   executePlan,
   hasAllFiles,
+  type Skipped,
   type SyncPlan,
   type SyncReport,
   type Work,
 } from "./sync";
+import {
+  type ConflictCopy,
+  emptyStatus,
+  errorStatus,
+  readDate,
+  readProblem,
+  reportStatus,
+  sameSkipped,
+  scanLocal,
+  upToDateStatus,
+} from "./status";
 
 const SECRET_PREFIX = "repo-courier-token-";
+/** So lange vor Ablauf des Tokens wird gewarnt. */
+const WARN_BEFORE_MS = 7 * 24 * 60 * 60 * 1000;
 
 export interface Dependencies {
   http: HttpTransport;
@@ -49,7 +71,34 @@ export type SyncOutcome =
   /** Für dieses Repo und diesen Branch wurde noch keine Übersicht bestätigt. */
   | { status: "needsOverview" }
   | { status: "upToDate" }
-  | { status: "synced"; report: SyncReport };
+  | {
+      status: "synced";
+      report: SyncReport;
+      /** Dieselben Dateien wurden schon beim vorigen Sync übersprungen. */
+      skippedKnown: boolean;
+    };
+
+/** Alles, was die Statusansicht zeigt. */
+export interface StatusOverview {
+  repo: string | null;
+  branch: string | null;
+  /** Falsch: Die erste Übersicht fehlt, es gibt nichts zu vergleichen. */
+  confirmed: boolean;
+  lastSync: Date | null;
+  lastError: { time: Date; problem: Problem } | null;
+  token: { expires: Date; soon: boolean } | null;
+  conflictCopies: ConflictCopy[];
+  openDeletions: string[];
+  skipped: Skipped[];
+  deferred: string[];
+  failed: { path: string; problem: Problem }[];
+  remoteEmpty: boolean;
+  /** Lokal geändert; wird nicht hochgeladen. */
+  changed: string[];
+  localOnly: string[];
+  /** Lokal gelöscht; kommt beim nächsten Sync zurück. */
+  deleted: string[];
+}
 
 export interface SyncOptions {
   /** Von Hand gestartet: fragt auch nach bereits abgelehnten Löschungen. */
@@ -80,6 +129,10 @@ export interface RepoCourier {
   ): Promise<Result<SyncReport>>;
   /** Gleicht ohne Übersicht ab, sofern die erste schon bestätigt ist. */
   sync(options?: SyncOptions): Promise<Result<SyncOutcome>>;
+  /** Vergleicht den Vault mit der Basis, auch ohne Verbindung. */
+  status(): Promise<Result<StatusOverview>>;
+  /** Ablaufdatum, wenn jetzt gewarnt werden soll: ab 7 Tagen davor, einmal je Kalendertag. */
+  tokenWarning(): Promise<Date | null>;
   /** Erfüllt, sobald weder Übersicht noch Sync läuft. */
   whenIdle(): Promise<void>;
 }
@@ -96,7 +149,63 @@ export function createRepoCourier(dependencies: Dependencies): RepoCourier {
   const readToken = (data: PluginData) =>
     (data.secretId && secrets.getSecret(data.secretId)) || null;
 
-  const github = (token: string) => createGitHub(http, clock, token);
+  const github = (token: string) =>
+    createGitHub(http, clock, token, (expires) => noteExpiry(token, expires));
+
+  /** Ein Nebenbefund: Lässt er sich nicht speichern, läuft alles Übrige weiter. */
+  async function noteExpiry(token: string, expires: Date): Promise<void> {
+    try {
+      const data = await load();
+      const tokenExpires = expires.toISOString();
+      if (data.tokenExpires === tokenExpires || readToken(data) !== token) return;
+      await change((current) => ({ ...current, tokenExpires }));
+    } catch {
+      // Beim nächsten Mal erneut.
+    }
+  }
+
+  /** Schreibt den Status fort. Das Speichern darf den Sync nie scheitern lassen. */
+  function note(
+    { repo, branch }: { repo: string; branch: string },
+    apply: (status: StoredStatus) => StoredStatus,
+  ): Promise<void> {
+    return change((data) => {
+      if (data.repo !== repo || data.branch !== branch) return data;
+      return { ...data, status: apply(data.status ?? emptyStatus(repo, branch)) };
+    }).catch(() => {});
+  }
+
+  async function noteReport(plan: SyncPlan, report: SyncReport): Promise<boolean> {
+    let skippedKnown = false;
+    await note(plan, (status) => {
+      skippedKnown = sameSkipped(status.skipped, report.skipped);
+      return reportStatus(status, report, clock.now());
+    });
+    return skippedKnown;
+  }
+
+  /** Vermerkt, woran ein Sync gescheitert ist. */
+  async function noting<T>(
+    target: { repo: string; branch: string },
+    run: () => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await run();
+    } catch (error) {
+      const problem: Problem =
+        error instanceof ProblemError ? error.problem : { kind: "unexpected", status: null };
+      if (problem.kind !== "planOutdated") {
+        await note(target, (status) => errorStatus(status, problem, clock.now()));
+      }
+      throw error;
+    }
+  }
+
+  function expiry(data: PluginData): { expires: Date; soon: boolean } | null {
+    const expires = readToken(data) === null ? null : readDate(data.tokenExpires);
+    if (!expires) return null;
+    return { expires, soon: expires.getTime() - clock.now().getTime() <= WARN_BEFORE_MS };
+  }
 
   async function connect() {
     const token = readToken(await load());
@@ -116,7 +225,7 @@ export function createRepoCourier(dependencies: Dependencies): RepoCourier {
       await change((data) => {
         const secretId = data.secretId ?? newSecretId();
         secrets.setSecret(secretId, token);
-        return { ...data, secretId };
+        return { ...data, secretId, tokenExpires: null, tokenWarned: null };
       });
     } catch {
       throw new ProblemError({ kind: "storage" });
@@ -139,7 +248,8 @@ export function createRepoCourier(dependencies: Dependencies): RepoCourier {
   function select(repo: string | null, branch: string): Promise<void> {
     return change((data) => {
       const same = data.repo === repo && data.branch === branch;
-      return { ...data, repo, branch, base: same ? data.base : null };
+      const kept = same ? { base: data.base, status: data.status } : { base: null, status: null };
+      return { ...data, repo, branch, ...kept };
     });
   }
 
@@ -225,7 +335,8 @@ export function createRepoCourier(dependencies: Dependencies): RepoCourier {
       if (!/^[\x21-\x7e]+$/.test(token)) {
         return { stored: false, check: { ok: false, problem: { kind: "auth" } } };
       }
-      const probe = await attempt(() => github(token).login());
+      // Ohne Vermerk zum Ablauf: Noch ist dieser Token nicht gespeichert.
+      const probe = await attempt(() => createGitHub(http, clock, token).login());
       if (!probe.ok && probe.problem.kind === "auth") return { stored: false, check: probe };
 
       const saved = await attempt(() => storeToken(token));
@@ -273,11 +384,15 @@ export function createRepoCourier(dependencies: Dependencies): RepoCourier {
     runSync: (plan, onProgress, confirmDeletions) =>
       attempt(() =>
         exclusively(async () => {
-          const api = await connect();
-          const work = plans.get(plan);
-          if (!work) throw new ProblemError({ kind: "planOutdated" });
-          const options = { manual: true, ...(confirmDeletions && { confirmDeletions }) };
-          return execute(api, plan, work, options, onProgress);
+          const report = await noting(plan, async () => {
+            const api = await connect();
+            const work = plans.get(plan);
+            if (!work) throw new ProblemError({ kind: "planOutdated" });
+            const options = { manual: true, ...(confirmDeletions && { confirmDeletions }) };
+            return execute(api, plan, work, options, onProgress);
+          });
+          await noteReport(plan, report);
+          return report;
         }),
       ),
 
@@ -286,15 +401,72 @@ export function createRepoCourier(dependencies: Dependencies): RepoCourier {
         exclusively(async (): Promise<SyncOutcome> => {
           const { base } = await load();
           if (!base) return { status: "needsOverview" };
-          const api = await connect();
-          const commit = await api.head(base.repo, base.branch);
-          if (base.synced === commit && (await hasAllFiles(vault, base.files))) {
-            return { status: "upToDate" };
-          }
-          const { plan, work } = await prepare(api, commit);
-          return { status: "synced", report: await execute(api, plan, work, options) };
+          return noting(base, async () => {
+            const api = await connect();
+            const commit = await api.head(base.repo, base.branch);
+            if (base.synced === commit && (await hasAllFiles(vault, base.files))) {
+              await note(base, (status) => upToDateStatus(status, clock.now()));
+              return { status: "upToDate" };
+            }
+            const { plan, work } = await prepare(api, commit);
+            const report = await execute(api, plan, work, options);
+            return { status: "synced", report, skippedKnown: await noteReport(plan, report) };
+          });
         }),
       ),
+
+    status: () =>
+      attempt(async () => {
+        const data = await load();
+        const { repo, branch, base, status } = data;
+        const local = base ? await scanLocal(vault, base.files) : null;
+        const stored = status?.skipped ?? [];
+        const unreadable = (local?.unreadable ?? [])
+          .filter((path) => !stored.some((skipped) => skipped.path === path))
+          .map((path) => ({ path, reason: "unreadable" as const }));
+        const failed = (status?.failed ?? []).flatMap(({ path, problem }) => {
+          const read = readProblem(problem);
+          return read ? [{ path, problem: read }] : [];
+        });
+        // Was schon als übersprungen oder offen genannt ist, ist nicht „nur auf dem Gerät“.
+        const listed = new Set(
+          [...stored, ...failed].map(({ path }) => path).concat(status?.deferred ?? []),
+        );
+        const gone = new Set(local?.deleted ?? []);
+        const lastError = status?.lastError;
+        const errorTime = readDate(lastError?.time);
+        const problem = readProblem(lastError?.problem);
+        return {
+          repo,
+          branch,
+          confirmed: base !== null,
+          lastSync: readDate(status?.lastSync),
+          lastError: errorTime && problem ? { time: errorTime, problem } : null,
+          token: expiry(data),
+          conflictCopies: local?.conflictCopies ?? [],
+          openDeletions: (status?.openDeletions ?? []).filter((path) => !gone.has(path)),
+          skipped: [...stored, ...unreadable],
+          deferred: status?.deferred ?? [],
+          failed,
+          remoteEmpty: status?.remoteEmpty ?? false,
+          changed: local?.changed ?? [],
+          localOnly: (local?.localOnly ?? []).filter((path) => !listed.has(path)),
+          deleted: local?.deleted ?? [],
+        };
+      }),
+
+    async tokenWarning() {
+      const data = await load();
+      const token = expiry(data);
+      const now = clock.now();
+      // Ein abgelaufener Token meldet sich schon als Fehler beim Sync.
+      if (!token?.soon || token.expires <= now) return null;
+      const two = (value: number) => String(value).padStart(2, "0");
+      const today = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
+      if (data.tokenWarned === today) return null;
+      await change((current) => ({ ...current, tokenWarned: today })).catch(() => {});
+      return token.expires;
+    },
 
     whenIdle: () => idle,
   };

@@ -79,6 +79,18 @@ export function createVaultAccess({ vault, workspace }: App): VaultAccess {
       return new Uint8Array(await adapter.readBinary(path));
     },
 
+    async listSubfolders(folder) {
+      if (folder && (await adapter.stat(folder))?.type !== "folder") return [];
+      const { folders } = await adapter.list(folder || "/");
+      return folders.map((path) => path.slice(path.lastIndexOf("/") + 1));
+    },
+
+    async createFolder(path) {
+      // `createFolders` legt alles über dem letzten Bestandteil an.
+      await createFolders(`${path}/_`);
+      if ((await adapter.stat(path))?.type !== "folder") throw new Error("Kein Ordner");
+    },
+
     async create(path, content) {
       await createFolders(path);
       await vault.createBinary(path, buffer(content));

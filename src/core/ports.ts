@@ -1,5 +1,7 @@
 // Alles, was der Sync-Kern von außen bekommt.
 
+import type { Problem } from "./problem";
+
 export interface HttpRequest {
   method: string;
   url: string;
@@ -35,6 +37,31 @@ export interface PluginData {
   /** `null`: der Vorschlag der Plattform gilt. */
   deviceName: string | null;
   base: SyncBase | null;
+  /** Gilt wie die Basis nur für ihr Repo und ihren Branch. */
+  status: StoredStatus | null;
+  /** Ablaufzeitpunkt des Tokens (ISO 8601), sofern GitHub ihn nennt. */
+  tokenExpires: string | null;
+  /** Kalendertag der letzten Ablaufwarnung, "JJJJ-MM-TT". */
+  tokenWarned: string | null;
+}
+
+/** Wie `Problem`, aber ohne `Date`: So steht es in den Plugin-Daten. */
+export type StoredProblem =
+  | Exclude<Problem, { kind: "rateLimit" }>
+  | { kind: "rateLimit"; retryAt: string | null };
+
+/** Ausgang der Syncs. Enthält Pfade und Fehlerarten, nie Token, Inhalte oder Antworttexte. */
+export interface StoredStatus {
+  repo: string;
+  branch: string;
+  /** Ende des letzten Syncs, der nicht abgebrochen ist (ISO 8601). */
+  lastSync?: string;
+  lastError?: { time: string; problem: StoredProblem };
+  openDeletions: string[];
+  skipped: { path: string; reason: "collision" | "unsafe" | "unreadable" | "unindexed" | "blocked" }[];
+  deferred: string[];
+  failed: { path: string; problem: StoredProblem }[];
+  remoteEmpty: boolean;
 }
 
 /** Letzter gemeinsamer Stand von Gerät und GitHub. */
@@ -60,6 +87,10 @@ export interface VaultAccess {
   listFolder(folder: string): Promise<string[]>;
   /** Inhalt laut Dateisystem, `null`, wenn dort nichts liegt. */
   read(path: string): Promise<Uint8Array | null>;
+  /** Namen der Unterordner eines Ordners laut Dateisystem, leer, wenn es ihn nicht gibt. */
+  listSubfolders(folder: string): Promise<string[]>;
+  /** Legt einen Ordner samt fehlender Eltern an. Einen vorhandenen lässt er, wie er ist. */
+  createFolder(path: string): Promise<void>;
   /** Legt eine neue Datei samt fehlender Ordner an. Scheitert, wenn es sie schon gibt. */
   create(path: string, content: Uint8Array): Promise<void>;
   /** Ersetzt den Inhalt einer vorhandenen Datei. */

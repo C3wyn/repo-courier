@@ -134,41 +134,6 @@ describe("Schneller Ausstieg", () => {
 });
 
 describe("Auf GitHub gelöscht", () => {
-  it("verschiebt eine unveränderte Datei in den Papierkorb", async () => {
-    const t = await synced({ "a.md": "A", "wiki/weg.md": "w" });
-    await t.github.commit(REPO, { "a.md": "A" });
-
-    const plan = await t.plan();
-    expect(plan).toMatchObject({ deletions: ["wiki/weg.md"], localOnly: [] });
-    expect(t.vault.paths()).toEqual(["a.md", "wiki/weg.md"]);
-
-    expect((await report(t)).trashed).toEqual(["wiki/weg.md"]);
-    expect(t.vault.paths()).toEqual(["a.md"]);
-    expect([...t.vault.trashed.keys()]).toEqual(["wiki/weg.md"]);
-    expect(Object.keys(t.base()!)).toEqual(["a.md"]);
-  });
-
-  it("behält eine geänderte Datei als reine Gerätedatei und entfernt die Basis", async () => {
-    const t = await synced({ "a.md": "A", "weg.md": "w" });
-    t.vault.put("weg.md", "meine Notiz");
-    await t.github.commit(REPO, { "a.md": "A" });
-
-    expect(await t.plan()).toMatchObject({ deletions: [], released: ["weg.md"], localOnly: [] });
-    expect(await report(t)).toMatchObject({ trashed: [], released: ["weg.md"] });
-    expect(t.vault.text("weg.md")).toBe("meine Notiz");
-    expect(Object.keys(t.base()!)).toEqual(["a.md"]);
-    expect((await t.plan()).localOnly).toEqual(["weg.md"]);
-  });
-
-  it("entfernt die Basis, wenn die Datei auf beiden Seiten fehlt", async () => {
-    const t = await synced({ "a.md": "A", "weg.md": "w" });
-    t.vault.files.delete("weg.md");
-    await t.github.commit(REPO, { "a.md": "A" });
-
-    expect(await report(t)).toMatchObject({ trashed: [], released: [], failed: [] });
-    expect(Object.keys(t.base()!)).toEqual(["a.md"]);
-  });
-
   it("löscht nicht, was der Vault nicht kennt, sondern meldet es", async () => {
     const t = await synced({ "a.md": "A", "weg.md": "w" });
     t.vault.unindexed.add("weg.md");

@@ -3,6 +3,8 @@ import type { VaultAccess } from "../src/core";
 
 export class MemoryVault implements VaultAccess {
   readonly files = new Map<string, Uint8Array>();
+  /** Ausdrücklich angelegte, also auch leere Ordner. */
+  readonly folders = new Set<string>();
   /** Liegen im Dateisystem, fehlen aber im Verzeichnis des Vaults. */
   readonly unindexed = new Set<string>();
   /** Jeder Schreibvorgang, für die Prüfung der Reihenfolge. */
@@ -54,6 +56,31 @@ export class MemoryVault implements VaultAccess {
   async read(path: string) {
     const found = this.find(path);
     return found === undefined ? null : new Uint8Array(this.files.get(found)!);
+  }
+
+  /** Alle Ordner, auch die, die sich nur aus Dateipfaden ergeben. */
+  allFolders(): string[] {
+    const found = new Set(this.folders);
+    for (const path of [...this.files.keys(), ...this.folders]) {
+      const parts = path.split("/");
+      for (let i = 1; i < parts.length; i++) found.add(parts.slice(0, i).join("/"));
+    }
+    return [...found].sort();
+  }
+
+  async listSubfolders(folder: string) {
+    const prefix = folder ? `${folder}/` : "";
+    return this.allFolders()
+      .filter((path) => path.startsWith(prefix) && !path.slice(prefix.length).includes("/"))
+      .map((path) => path.slice(prefix.length));
+  }
+
+  async createFolder(path: string) {
+    if (this.locked.has(path)) throw new Error("EPERM");
+    if (this.find(path) !== undefined) throw new Error("File already exists.");
+    if (this.allFolders().includes(path)) return;
+    this.folders.add(path);
+    this.writes.push(path);
   }
 
   async create(path: string, content: Uint8Array) {

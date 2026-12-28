@@ -60,6 +60,19 @@
   min-height: 44px;
 }
 
+/* Antippbare Dateien in der Statusansicht. */
+.repo-courier-open {
+  height: auto;
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.is-phone .repo-courier-open {
+  min-height: 44px;
+}
+
 /* Meldungen mit mehreren Zeilen und langen Pfaden. */
 .repo-courier-notice {
   white-space: pre-wrap;

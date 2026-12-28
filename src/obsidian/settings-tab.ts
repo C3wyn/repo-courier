@@ -25,6 +25,7 @@ export class RepoCourierSettingTab extends PluginSettingTab {
     plugin: Plugin,
     private readonly courier: RepoCourier,
     private readonly openOverview: () => void,
+    private readonly openStatus: () => void,
   ) {
     super(app, plugin);
   }
@@ -138,6 +139,16 @@ export class RepoCourierSettingTab extends PluginSettingTab {
     }
     this.renderDeviceName(containerEl);
     if (this.connection.hasToken && this.connection.repo) this.renderSync(containerEl);
+    this.renderStatus(containerEl);
+  }
+
+  private renderStatus(parent: HTMLElement): void {
+    new Setting(parent)
+      .setName(texts.statusName)
+      .setDesc(texts.statusDesc)
+      .addButton((button) =>
+        button.setButtonText(texts.statusButton).onClick(() => this.openStatus()),
+      );
   }
 
   private renderDeviceName(parent: HTMLElement): void {

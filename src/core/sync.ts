@@ -28,7 +28,9 @@ export type SkipReason =
   /** Die lokale Datei ließ sich nicht lesen. */
   | "unreadable"
   /** Auf GitHub gelöscht, aber der Vault kennt die lokale Datei nicht. */
-  | "unindexed";
+  | "unindexed"
+  /** An der Stelle eines Ordners liegt lokal eine Datei. */
+  | "blocked";
 
 export interface Skipped {
   path: string;
@@ -49,6 +51,8 @@ export interface SyncPlan {
   commit: string;
   /** Es gibt noch keine Basis für dieses Repo und diesen Branch. */
   firstSync: boolean;
+  /** Ordner, die es auf GitHub gibt und lokal noch nicht, Eltern zuerst. */
+  folders: string[];
   download: string[];
   update: string[];
   conflicts: Conflict[];
@@ -69,6 +73,7 @@ export interface SyncPlan {
 }
 
 export interface SyncReport {
+  createdFolders: string[];
   downloaded: string[];
   updated: string[];
   conflicts: Conflict[];
@@ -138,6 +143,7 @@ export async function createPlan(
     branch,
     commit,
     firstSync: base === null,
+    folders: [],
     download: [],
     update: [],
     conflicts: [],
@@ -217,6 +223,8 @@ export async function createPlan(
     }
   }
 
+  await planFolders(vault, entries, plan);
+
   // Ordner zählen nicht: An die Stelle einer Datei kann ein Ordner getreten sein.
   const present = entries.filter((entry) => entry.type !== "tree");
   plan.remoteEmpty = present.length === 0 && basis.size > 0;
@@ -265,6 +273,61 @@ export async function createPlan(
     .map(([, path]) => path)
     .sort((a, b) => a.localeCompare(b));
   return { plan, work };
+}
+
+/**
+ * Ordner aus dem Tree, die lokal fehlen, auch wenn darin nur Verstecktes liegt. Ein vorhandener
+ * Ordner anderer Schreibweise oder Normalform wird mitbenutzt.
+ */
+async function planFolders(vault: VaultAccess, entries: TreeEntry[], plan: SyncPlan): Promise<void> {
+  const spellings = new Map<string, number>();
+  for (const { path } of entries) {
+    spellings.set(foldKey(path), (spellings.get(foldKey(path)) ?? 0) + 1);
+  }
+  const folders = entries
+    .filter(({ type, path }) => type === "tree" && !isHiddenPath(path) && !isUnsafePath(path))
+    .map(({ path }) => path)
+    .sort((a, b) => a.split("/").length - b.split("/").length || a.localeCompare(b));
+
+  /** Ordner auf GitHub → Pfad im Vault. Was hier fehlt, samt allem darunter, bleibt aus. */
+  const resolved = new Map<string, { path: string; missing: boolean }>([
+    ["", { path: "", missing: false }],
+  ]);
+  const listings = new Map<string, Promise<string[]>>();
+  const subfolders = (parent: string) => {
+    const listing = listings.get(parent) ?? vault.listSubfolders(parent);
+    listings.set(parent, listing);
+    return listing;
+  };
+  const find = (names: string[], wanted: string) =>
+    names.find((name) => pathKey(name) === pathKey(wanted)) ??
+    names.find((name) => foldKey(name) === foldKey(wanted));
+
+  for (const remotePath of folders) {
+    const parent = resolved.get(folderOf(remotePath));
+    if (!parent) continue;
+    const name = remotePath.slice(remotePath.lastIndexOf("/") + 1);
+    const at = (child: string) => (parent.path ? `${parent.path}/${child}` : child);
+    const collides = spellings.get(foldKey(remotePath))! > 1;
+    try {
+      const existing = parent.missing
+        ? undefined
+        : find(await subfolders(parent.path), name);
+      if (collides) {
+        // Ein vorhandener Ordner bleibt, aber keine der Schreibweisen wird neu angelegt.
+        if (existing === undefined) plan.skipped.push({ path: remotePath, reason: "collision" });
+      } else if (existing !== undefined) {
+        resolved.set(remotePath, { path: at(existing), missing: false });
+      } else if (!parent.missing && find(await vault.listFolder(parent.path), name) !== undefined) {
+        plan.skipped.push({ path: at(name), reason: "blocked" });
+      } else {
+        resolved.set(remotePath, { path: at(name), missing: true });
+        plan.folders.push(at(name));
+      }
+    } catch {
+      plan.skipped.push({ path: at(name), reason: "unreadable" });
+    }
+  }
 }
 
 /** Unsichere Pfade werden nicht still ignoriert, sondern gemeldet. */
@@ -322,6 +385,7 @@ export interface Execution {
 export async function executePlan(execution: Execution): Promise<SyncReport> {
   const { plan, work, save, onProgress } = execution;
   const report: SyncReport = {
+    createdFolders: [],
     downloaded: [],
     updated: [],
     conflicts: [],
@@ -340,6 +404,13 @@ export async function executePlan(execution: Execution): Promise<SyncReport> {
   await save({ set: work.matching, remove: work.forget, synced: null });
   report.matched = work.matching.length;
   report.released = [...plan.released];
+
+  for (const path of plan.folders) {
+    await guard(report, path, async () => {
+      await execution.vault.createFolder(path);
+      report.createdFolders.push(path);
+    });
+  }
 
   for (const [index, step] of work.steps.entries()) {
     onProgress(index, work.steps.length);
@@ -428,7 +499,7 @@ async function unchangedContent(vault: VaultAccess, path: string, sha: string | 
   return (current && gitBlobSha(current)) === sha ? { current } : null;
 }
 
-async function saveEditors(vault: VaultAccess, path?: string): Promise<boolean> {
+export async function saveEditors(vault: VaultAccess, path?: string): Promise<boolean> {
   try {
     return await vault.saveEditors(path);
   } catch {
@@ -497,7 +568,7 @@ export async function hasAllFiles(
   return true;
 }
 
-async function inVault<T>(run: () => Promise<T>): Promise<T> {
+export async function inVault<T>(run: () => Promise<T>): Promise<T> {
   try {
     return await run();
   } catch {

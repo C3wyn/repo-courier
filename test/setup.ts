@@ -55,6 +55,8 @@ export async function setup(files: Record<string, FakeFile> = {}) {
       list: async () => (crash.alive(), vault.list()),
       listFolder: async (folder) => (crash.alive(), vault.listFolder(folder)),
       read: async (path) => (crash.alive(), vault.read(path)),
+      listSubfolders: async (folder) => (crash.alive(), vault.listSubfolders(folder)),
+      createFolder: (path) => crash.write(() => vault.createFolder(path)),
       create: (path, content) => crash.write(() => vault.create(path, content)),
       overwrite: (path, content) => crash.write(() => vault.overwrite(path, content)),
       saveEditors: async (path) => (crash.alive(), vault.saveEditors(path)),

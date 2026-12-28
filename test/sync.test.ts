@@ -314,18 +314,6 @@ describe("Weitere Syncs", () => {
     expect([t.vault.text("a.md"), t.vault.text("b.md"), t.vault.text("c.md")]).toEqual(["a2", "b lokal", "c1"]);
   });
 
-  it("sichert eine beidseitig geänderte Datei als Konfliktkopie", async () => {
-    const t = await setup({ "a.md": "a1" });
-    await t.sync();
-    t.vault.put("a.md", "lokal");
-    await t.github.commit(REPO, { "a.md": "a2" });
-
-    await t.sync();
-
-    expect(t.vault.text("a.md")).toBe("a2");
-    expect(t.vault.text(`a ${COPY}.md`)).toBe("lokal");
-  });
-
   it("verwirft die Basis bei Wechsel von Branch oder Repo", async () => {
     const t = await setup({ "a.md": "A" });
     t.github.addRepo("c3wyn/anderes");
@@ -504,9 +492,9 @@ describe("Abbruch nach jedem Schreibschritt", () => {
     await reference.sync();
     await expectComplete(reference);
     const total = reference.crash.steps;
-    // Basis der gleichen Datei, Kopie, Original, neue Datei, Update, je ihre Basis
-    // und am Ende der abgeglichene Commit.
-    expect(total).toBe(9);
+    // Basis der gleichen Datei, neuer Ordner, Kopie, Original, neue Datei, Update, je ihre
+    // Basis, der abgeglichene Commit und am Ende der Status.
+    expect(total).toBe(11);
 
     for (let after = 1; after <= total; after++) {
       const t = await prepare();

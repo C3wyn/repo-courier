@@ -39,12 +39,11 @@ describe("Auslöser", () => {
     expect(t.messages).toEqual([]);
   });
 
-  it("synct danach direkt, ohne Änderungen still", async () => {
+  it("synct danach direkt", async () => {
     const t = await start();
     await t.trigger.manual();
     expect(t.checks()).toBe(1);
     expect(t.seen.overviews).toBe(0);
-    expect(t.messages).toEqual([]);
   });
 
   it("zählt Start und Sichtbarwerden nur einmal", async () => {
@@ -84,7 +83,7 @@ describe("Auslöser", () => {
     await t.trigger.manual();
     await overview;
     expect(t.checks()).toBe(2);
-    expect(t.messages).toEqual([]);
+    expect(t.messages).toMatchObject([{ text: "Alles aktuell." }]);
   });
 
   it("startet nach dem Entladen nichts mehr, auch nichts Vorgemerktes", async () => {
@@ -186,5 +185,91 @@ describe("Meldungen", () => {
 
     expect(t.seen.asked).toBe(1);
     expect(t.messages).toEqual([]);
+  });
+});
+
+describe("Rückmeldungen ohne Änderungen", () => {
+  it("meldet nur beim Sync von Hand „Alles aktuell“, ob schnell oder nach neuem Commit", async () => {
+    const t = await start();
+    await t.trigger.automatic();
+    t.later();
+    await t.github.commit(REPO, { "a.md": "A" });
+    await t.trigger.automatic();
+    expect(t.messages).toEqual([]);
+
+    t.later();
+    await t.trigger.manual();
+    await t.github.commit(REPO, { "a.md": "A" });
+    await t.trigger.manual();
+
+    expect(t.messages).toMatchObject([
+      { text: "Alles aktuell.", sticky: false },
+      { text: "Alles aktuell.", sticky: false },
+    ]);
+  });
+
+  it("nennt statt „Alles aktuell“ die wartenden Löschungen", async () => {
+    const remote = Object.fromEntries([1, 2, 3, 4, 5, 6].map((n) => [`${n}.md`, `${n}`]));
+    const t = await start(remote);
+    await t.github.commit(REPO, { "6.md": "6" });
+
+    await t.trigger.manual();
+
+    expect(t.messages[0]!.text).toContain("5 Löschungen warten");
+  });
+
+  it("wiederholt übersprungene Dateien automatisch erst, wenn sich die Liste ändert", async () => {
+    const t = await start();
+    const twice = { "a.md": "A", "N.md": "1", "n.md": "2" };
+    await t.github.commit(REPO, twice);
+    await t.trigger.automatic();
+    t.messages[0]!.visible = false;
+    t.later();
+    await t.trigger.automatic();
+    expect(t.messages).toHaveLength(1);
+
+    // Von Hand immer.
+    t.later();
+    await t.trigger.manual();
+    expect(t.messages).toHaveLength(2);
+    t.messages[1]!.visible = false;
+
+    await t.github.commit(REPO, { ...twice, "M.md": "1", "m.md": "2" });
+    t.later();
+    await t.trigger.automatic();
+    expect(t.messages).toHaveLength(3);
+    expect(t.messages[2]!.text).toContain("M.md");
+  });
+
+  it("warnt nach dem Sync vor dem Ablauf, offline aber nur von Hand", async () => {
+    const t = await start();
+    t.state.data!.tokenExpires = "2027-01-01T00:00:00.000Z";
+    t.github.offline = true;
+    await t.trigger.automatic();
+    expect(t.messages).toEqual([]);
+
+    t.github.offline = false;
+    t.later();
+    await t.trigger.automatic();
+    t.later();
+    await t.trigger.automatic();
+
+    expect(t.messages).toMatchObject([{ sticky: true }]);
+    expect(t.messages[0]!.text).toContain("läuft am");
+  });
+
+  it("ist beim vorgemerkten Sync von Hand erst fertig, wenn auch dieser lief", async () => {
+    const t = await start();
+    const first = t.trigger.manual();
+    await t.trigger.manual();
+    expect(t.checks()).toBe(2);
+    await first;
+  });
+
+  it("meldet angelegte Ordner", async () => {
+    const t = await start();
+    await t.github.commit(REPO, { "a.md": "A", "leer/.gitkeep": "" });
+    await t.trigger.automatic();
+    expect(t.messages[0]!.text).toContain("1 Ordner angelegt");
   });
 });

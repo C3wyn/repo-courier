@@ -42,11 +42,18 @@ Neue Versionen holst du in Obsidian über den BRAT-Befehl zum Suchen nach Update
 
 Sobald die erste Übersicht bestätigt ist, holt Repo Courier neue Stände von selbst: beim Öffnen von Obsidian und bei der Rückkehr in die App. Sofort synchronisieren kannst du mit dem Ribbon-Knopf oder dem Befehl „Repo Courier: Jetzt synchronisieren“. Nach einem Wechsel von Repository oder Branch bestätigst du zuerst wieder eine Übersicht.
 
-- Ohne Änderungen erscheint nichts. Bei Änderungen siehst du eine kurze Zusammenfassung. Fehler und Konflikte bleiben stehen, bis du sie antippst.
+- Ohne Änderungen erscheint bei automatischen Syncs nichts, bei einem Sync von Hand kurz „Alles aktuell“. Bei Änderungen siehst du eine kurze Zusammenfassung. Fehler und Konflikte bleiben stehen, bis du sie antippst.
 - Ohne Verbindung meldet sich nur ein Sync, den du selbst startest.
 - Wird eine Datei auf GitHub gelöscht, wandert die unveränderte lokale Datei in den Ordner `.trash` deines Vaults. Hast du sie geändert, bleibt sie auf dem Gerät.
+- Lokale Änderungen und eigene Dateien bleiben auf dem Gerät. Ändert sich eine geänderte Datei auch auf GitHub, bleibt deine Fassung als Konfliktkopie erhalten.
+- Nennt GitHub ein Ablaufdatum des Tokens, warnt das Plugin ab 7 Tagen davor, höchstens einmal am Tag.
 - Ab 5 Löschungen in einem Sync fragt das Plugin nach. „Nicht jetzt“ löscht nichts. Automatisch fragt es erst wieder, wenn sich die Liste ändert, ein Sync von Hand fragt immer.
 - Dateien, die du lokal gelöscht hast, werden wiederhergestellt.
+- Ordner aus dem Repository werden auch dann angelegt, wenn sie bis auf eine `.gitkeep` leer sind. Verschwindet ein Ordner auf GitHub, bleibt er auf dem Gerät stehen.
+
+## 5. Status ansehen
+
+Der Befehl „Repo Courier: Status anzeigen“ oder der Knopf in den Einstellungen zeigt den letzten Sync, den letzten Fehler, Konfliktkopien, wartende Löschungen, offene Dateien und alles, was nicht hochgeladen wird. Die lokalen Änderungen werden auch ohne Verbindung ermittelt.
 
 ## Gut zu wissen
 

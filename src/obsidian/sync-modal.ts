@@ -4,13 +4,7 @@ import { type App, Modal, Setting } from "obsidian";
 import type { ConfirmDeletions, RepoCourier, SyncPlan, SyncReport } from "../core";
 import { problemMessage, texts } from "../texts";
 import { reportMessage } from "../trigger";
-import { showMessage } from "./ui";
-
-interface Group {
-  title: string;
-  lines: string[];
-  isError?: boolean;
-}
+import { addGroups, type Group, showMessage } from "./ui";
 
 export class SyncModal extends Modal {
   private closed = false;
@@ -48,9 +42,11 @@ export class SyncModal extends Modal {
     const plan = result.value;
     this.addText(texts.planSource(plan.repo, plan.branch, plan.commit.slice(0, 7)));
     if (plan.remoteEmpty) this.addText(texts.planRemoteEmpty, true);
-    this.addGroups(planGroups(plan));
+    addGroups(this.contentEl, planGroups(plan));
+    if (plan.folders.length > 0) this.addText(texts.planFolders(plan.folders.length));
     if (plan.unchanged > 0) this.addText(texts.planUnchanged(plan.unchanged));
     const pending =
+      plan.folders.length +
       plan.download.length +
       plan.update.length +
       plan.conflicts.length +
@@ -87,28 +83,13 @@ export class SyncModal extends Modal {
       this.addText(summary(result.value));
       if (result.value.remoteEmpty) this.addText(texts.planRemoteEmpty, true);
       if (result.value.aborted) this.addText(problemMessage(result.value.aborted), true);
-      this.addGroups(reportGroups(result.value));
+      addGroups(this.contentEl, reportGroups(result.value));
     }
     this.addButtons(null);
   }
 
   private addText(text: string, isError = false): void {
     this.contentEl.createEl("p", { text, cls: isError ? "repo-courier-error" : "" });
-  }
-
-  private addGroups(groups: Group[]): void {
-    for (const { title, lines, isError } of groups) {
-      if (lines.length === 0) continue;
-      const details = this.contentEl.createEl("details", { cls: "repo-courier-group" });
-      // Lange Listen sind zugeklappt, damit alle Gruppen auf dem iPhone sichtbar bleiben.
-      details.open = isError === true || lines.length <= 10;
-      details.createEl("summary", {
-        text: `${title} (${lines.length})`,
-        cls: isError ? "repo-courier-error" : "",
-      });
-      const list = details.createEl("ul");
-      for (const line of lines) list.createEl("li", { text: line });
-    }
   }
 
   private addButtons(confirm: (() => void) | null): void {
@@ -157,6 +138,7 @@ function reportGroups(report: SyncReport): Group[] {
       title: texts.groupConflicts,
       lines: report.conflicts.map(({ path, copy }) => texts.conflictLine(path, copy)),
     },
+    { title: texts.groupFolders, lines: report.createdFolders },
     { title: texts.groupDownloaded, lines: report.downloaded },
     { title: texts.groupUpdated, lines: report.updated },
     { title: texts.groupTrashed, lines: report.trashed },
@@ -180,6 +162,7 @@ function summary(report: SyncReport): string {
       conflicts: report.conflicts.length,
       open: report.failed.length + report.deferred.length + report.skipped.length,
       waiting: report.openDeletions.length,
+      folders: report.createdFolders.length,
     },
     report.aborted !== null,
   );
